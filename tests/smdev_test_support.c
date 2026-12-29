@@ -252,12 +252,12 @@ int smdev_test_check_device(
 	result = file_stream_close(
 	          fixture_stream );
 
+	fixture_stream = NULL;
+
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,
 	 0 );
-
-	fixture_stream = NULL;
 
 	/* Test regular cases
 	 */
@@ -399,12 +399,12 @@ int smdev_test_check_device_wide(
 	result = file_stream_close(
 	          fixture_stream );
 
+	fixture_stream = NULL;
+
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,
 	 0 );
-
-	fixture_stream = NULL;
 
 	/* Test regular cases
 	 */

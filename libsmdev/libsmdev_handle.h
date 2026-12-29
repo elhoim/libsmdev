@@ -127,7 +127,7 @@ struct libsmdev_internal_handle
 	 */
 	libcdata_range_list_t *errors_range_list;
 
-	/* Value to indicate if abort was signalled
+	/* Value to indicate if abort was signaled
 	 */
 	int abort;
 };

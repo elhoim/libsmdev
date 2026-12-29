@@ -49,7 +49,7 @@ extern "C" {
 #define FILE_STREAM_BINARY_OPEN_READ		"r"
 #define FILE_STREAM_BINARY_OPEN_WRITE		"w"
 
-#endif
+#endif /* defined( WINAPI ) || defined( __MINGW32__ ) */
 
 /* narrow character FILE stream open
  */

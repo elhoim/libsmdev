@@ -18,6 +18,7 @@ MSVSCPP_FILES = \
 	smdev_test_string/smdev_test_string.vcproj \
 	smdev_test_support/smdev_test_support.vcproj \
 	smdev_test_track_value/smdev_test_track_value.vcproj \
+	smdev_test_usb/smdev_test_usb.vcproj \
 	smdevinfo/smdevinfo.vcproj \
 	libsmdev.sln
 
