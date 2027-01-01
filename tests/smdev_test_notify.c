@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #endif
 
+#include "smdev_test_function_hooks.h"
 #include "smdev_test_libcerror.h"
 #include "smdev_test_libsmdev.h"
 #include "smdev_test_macros.h"
@@ -70,10 +71,60 @@ int smdev_test_notify_set_stream(
 	 "error",
 	 error );
 
+#if defined( SMDEV_TEST_FUNCTION_HOOKS )
 	/* Test error cases
 	 */
-	/* TODO test libcnotify_stream_set failure
+	result = libsmdev_notify_stream_open(
+	          "notify_stream.log",
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_fclose_attempts_before_fail = 0;
+
+	result = libsmdev_notify_set_stream(
+	          NULL,
+	          &error );
+
+	if( smdev_test_fclose_attempts_before_fail != -1 )
+	{
+		smdev_test_fclose_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+	/* Close the stream left open by the failed close attempt
 	 */
+	result = libsmdev_notify_stream_close(
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+#endif /* defined( SMDEV_TEST_FUNCTION_HOOKS ) */
 
 	return( 1 );
 
@@ -176,10 +227,59 @@ int smdev_test_notify_stream_close(
 	 "error",
 	 error );
 
+#if defined( SMDEV_TEST_FUNCTION_HOOKS )
 	/* Test error cases
 	 */
-	/* TODO test libcnotify_stream_close failure
+	result = libsmdev_notify_stream_open(
+	          "notify_stream.log",
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_fclose_attempts_before_fail = 0;
+
+	result = libsmdev_notify_stream_close(
+	          &error );
+
+	if( smdev_test_fclose_attempts_before_fail != -1 )
+	{
+		smdev_test_fclose_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+	/* Close the stream left open by the failed close attempt
 	 */
+	result = libsmdev_notify_stream_close(
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+#endif /* defined( SMDEV_TEST_FUNCTION_HOOKS ) */
 
 	return( 1 );
 

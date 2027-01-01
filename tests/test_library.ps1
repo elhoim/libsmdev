@@ -1,6 +1,6 @@
 # Tests library functions and types.
 
-$LibraryTests = "ata error handle notify optical_disc scsi sector_range string support track_value"
+$LibraryTests = "ata debug error handle notify optical_disc scsi sector_range string support track_value usb"
 $LibraryTestsWithInput = ""
 $OptionSets = "" -split " "
 

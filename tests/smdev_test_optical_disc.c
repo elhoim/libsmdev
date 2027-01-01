@@ -98,6 +98,11 @@ static int smdev_test_ioctl_mock_mode                        = 0;
  * 15: SG_IO raw TOC with session offset >= next_session_offset
  * 16: SG_IO raw TOC with session number mismatch
  * 17: SG_IO raw TOC with trailing track after loop (session_index == number_of_sessions)
+ * 18: SG_IO raw TOC with track_offset < last_track_offset
+ * 19: SG_IO raw TOC with (track_index + 1) != track_number
+ * 20: SG_IO raw TOC with read_track_information failing in loop
+ * 21: SG_IO raw TOC with trailing track mode1/mode2 and session mismatch
+ * 22: SG_IO raw TOC with trailing track mode2 and valid session
  */
 int ioctl(
      int fd,
@@ -322,9 +327,12 @@ int ioctl(
 				 * 6: 0xb0 next_sess   = 07:00.00 (31500)
 				 */
 				dxferp[ 0 ] = 0x00;
-				dxferp[ 1 ] = ( smdev_test_ioctl_mock_mode == 17 ) ? 70 : 81;
+				dxferp[ 1 ] = ( ( smdev_test_ioctl_mock_mode == 17 )
+				             || ( smdev_test_ioctl_mock_mode == 21 )
+				             || ( smdev_test_ioctl_mock_mode == 22 ) ) ? 70 : 81;
 				dxferp[ 2 ] = 1;
-				dxferp[ 3 ] = ( smdev_test_ioctl_mock_mode == 17 ) ? 0 : 1;
+				dxferp[ 3 ] = ( ( smdev_test_ioctl_mock_mode == 17 )
+				             || ( smdev_test_ioctl_mock_mode == 22 ) ) ? 0 : 1;
 
 				/* Entry 0: 0xa0
 				 */
@@ -357,7 +365,7 @@ int ioctl(
 				/* Entry 4: track 2
 				 */
 				dxferp[ 48 + 0 ]  = 1;
-				dxferp[ 48 + 3 ]  = 2;
+				dxferp[ 48 + 3 ]  = ( smdev_test_ioctl_mock_mode == 19 ) ? 5 : 2;
 				dxferp[ 48 + 8 ]  = 2;
 				dxferp[ 48 + 9 ]  = 0;
 				dxferp[ 48 + 10 ] = 0;
@@ -366,11 +374,13 @@ int ioctl(
 				 */
 				dxferp[ 59 + 0 ]  = 1;
 				dxferp[ 59 + 3 ]  = 3;
-				dxferp[ 59 + 8 ]  = 4;
+				dxferp[ 59 + 8 ]  = ( smdev_test_ioctl_mock_mode == 18 ) ? 1 : 4;
 				dxferp[ 59 + 9 ]  = 0;
 				dxferp[ 59 + 10 ] = 0;
 
-				if( smdev_test_ioctl_mock_mode != 17 )
+				if( ( smdev_test_ioctl_mock_mode != 17 )
+				 && ( smdev_test_ioctl_mock_mode != 21 )
+				 && ( smdev_test_ioctl_mock_mode != 22 ) )
 				{
 					/* Entry 6: 0xb0
 					 */
@@ -384,6 +394,10 @@ int ioctl(
 			}
 			else if( cdb[ 0 ] == LIBSMDEV_SCSI_OPERATION_CODE_READ_TRACK_INFORMATION )
 			{
+				if( smdev_test_ioctl_mock_mode == 20 )
+				{
+					return( -1 );
+				}
 				if( memory_set(
 				     dxferp,
 				     0,
@@ -415,7 +429,9 @@ int ioctl(
 				}
 				else
 				{
-					if( smdev_test_ioctl_mock_mode == 17 )
+					if( ( smdev_test_ioctl_mock_mode == 17 )
+					 || ( smdev_test_ioctl_mock_mode == 21 )
+					 || ( smdev_test_ioctl_mock_mode == 22 ) )
 					{
 						dxferp[ 2 ] = 0;
 						dxferp[ 3 ] = 0;
@@ -424,8 +440,21 @@ int ioctl(
 					{
 						dxferp[ 3 ] = 3;
 					}
-					dxferp[ 5 ] = 0x00;
-					dxferp[ 6 ] = 0x00;
+					if( smdev_test_ioctl_mock_mode == 21 )
+					{
+						dxferp[ 5 ] = 0x04;
+						dxferp[ 6 ] = 0x01;
+					}
+					else if( smdev_test_ioctl_mock_mode == 22 )
+					{
+						dxferp[ 5 ] = 0x04;
+						dxferp[ 6 ] = 0x02;
+					}
+					else
+					{
+						dxferp[ 5 ] = 0x00;
+						dxferp[ 6 ] = 0x00;
+					}
 				}
 				return( 0 );
 			}
@@ -1416,6 +1445,108 @@ int smdev_test_optical_disc_get_table_of_contents_scsi(
 	/* Mode 17: trailing track processed after loop -> returns 1
 	 */
 	smdev_test_ioctl_mock_mode = 17;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Mode 18: track_offset < last_track_offset
+	 */
+	smdev_test_ioctl_mock_mode = 18;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Mode 19: track number out of bounds
+	 */
+	smdev_test_ioctl_mock_mode = 19;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Mode 20: read_track_information failing in loop
+	 */
+	smdev_test_ioctl_mock_mode = 20;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Mode 21: trailing track mode1 with session_index != number_of_sessions
+	 */
+	smdev_test_ioctl_mock_mode = 21;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Mode 22: trailing track mode2 with valid session
+	 */
+	smdev_test_ioctl_mock_mode = 22;
 
 	result = libsmdev_optical_disc_get_table_of_contents_scsi(
 	          device_file,

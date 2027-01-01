@@ -232,17 +232,19 @@ int smdev_test_scsi_command(
 
 	libcerror_error_t *error     = NULL;
 	libcfile_file_t *device_file = NULL;
+	void *memset_result          = NULL;
 	int result                   = 0;
 
 	/* Initialize test
 	 */
-	if( memory_set(
-	     command,
-	     0,
-	     sizeof( command ) ) == NULL )
-	{
-		goto on_error;
-	}
+	memset_result = memory_set(
+	                 command,
+	                 0,
+	                 sizeof( command ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
 
 	result = libcfile_file_initialize(
 	          &device_file,
@@ -606,17 +608,19 @@ int smdev_test_scsi_ioctrl(
 
 	libcerror_error_t *error     = NULL;
 	libcfile_file_t *device_file = NULL;
+	void *memset_result          = NULL;
 	int result                   = 0;
 
 	/* Initialize test
 	 */
-	if( memory_set(
-	     request_data,
-	     0,
-	     sizeof( request_data ) ) == NULL )
-	{
-		goto on_error;
-	}
+	memset_result = memory_set(
+	                 request_data,
+	                 0,
+	                 sizeof( request_data ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
 
 	result = libcfile_file_initialize(
 	          &device_file,
@@ -869,6 +873,10 @@ int smdev_test_scsi_inquiry(
 	ssize_t read_count           = 0;
 	int result                   = 0;
 
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+	void *memset_result          = NULL;
+#endif
+
 	/* Initialize test
 	 */
 	result = libcfile_file_initialize(
@@ -1024,13 +1032,15 @@ int smdev_test_scsi_inquiry(
 	 "error",
 	 error );
 
-	if( memory_set(
-	     mock_response,
-	     0,
-	     sizeof( mock_response ) ) == NULL )
-	{
-		goto on_error;
-	}
+	memset_result = memory_set(
+	                 mock_response,
+	                 0,
+	                 sizeof( mock_response ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
+
 	mock_response[ 4 ] = 31;
 
 	smdev_test_scsi_sg_io_info         = SG_INFO_OK;
@@ -1169,6 +1179,10 @@ int smdev_test_scsi_read_toc(
 	libcfile_file_t *device_file = NULL;
 	ssize_t read_count           = 0;
 	int result                   = 0;
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+	void *memset_result          = NULL;
+#endif
 
 	/* Initialize test
 	 */
@@ -1320,13 +1334,15 @@ int smdev_test_scsi_read_toc(
 	 "error",
 	 error );
 
-	if( memory_set(
-	     mock_response,
-	     0,
-	     sizeof( mock_response ) ) == NULL )
-	{
-		goto on_error;
-	}
+	memset_result = memory_set(
+	                 mock_response,
+	                 0,
+	                 sizeof( mock_response ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
+
 	mock_response[ 0 ] = 0x00;
 	mock_response[ 1 ] = 0x10;
 
@@ -1441,6 +1457,10 @@ int smdev_test_scsi_read_disc_information(
 	libcfile_file_t *device_file = NULL;
 	ssize_t read_count           = 0;
 	int result                   = 0;
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+	void *memset_result          = NULL;
+#endif
 
 	/* Initialize test
 	 */
@@ -1600,13 +1620,15 @@ int smdev_test_scsi_read_disc_information(
 	 "error",
 	 error );
 
-	if( memory_set(
-	     response,
-	     0,
-	     sizeof( response ) ) == NULL )
-	{
-		goto on_error;
-	}
+	memset_result = memory_set(
+	                 response,
+	                 0,
+	                 sizeof( response ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
+
 	response[ 0 ] = 0x00;
 	response[ 1 ] = 0x20;
 
@@ -1717,6 +1739,10 @@ int smdev_test_scsi_read_track_information(
 	libcfile_file_t *device_file = NULL;
 	ssize_t read_count           = 0;
 	int result                   = 0;
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+	void *memset_result          = NULL;
+#endif
 
 	/* Initialize test
 	 */
@@ -1881,13 +1907,15 @@ int smdev_test_scsi_read_track_information(
 	 "error",
 	 error );
 
-	if( memory_set(
-	     response,
-	     0,
-	     sizeof( response ) ) == NULL )
-	{
-		goto on_error;
-	}
+	memset_result = memory_set(
+	                 response,
+	                 0,
+	                 sizeof( response ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
+
 	response[ 0 ] = 0x00;
 	response[ 1 ] = 0x24;
 

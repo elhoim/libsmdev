@@ -607,7 +607,7 @@ int info_handle_device_fprint(
      libcerror_error_t **error )
 {
 	uint8_t media_information_value[ 64 ];
-        system_character_t byte_size_string[ 16 ];
+	system_character_t byte_size_string[ 16 ];
 
 	static char *function     = "info_handle_device_fprint";
 	size64_t media_size       = 0;

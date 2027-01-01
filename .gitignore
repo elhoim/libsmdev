@@ -140,6 +140,7 @@ stamp-h[1-9]
 /tests/notify_stream.log
 /tests/package.m4
 /tests/smdev_test_ata
+/tests/smdev_test_debug
 /tests/smdev_test_error
 /tests/smdev_test_handle
 /tests/smdev_test_notify
@@ -148,6 +149,11 @@ stamp-h[1-9]
 /tests/smdev_test_sector_range
 /tests/smdev_test_string
 /tests/smdev_test_support
+/tests/smdev_test_tools_byte_size_string
+/tests/smdev_test_tools_getopt
+/tests/smdev_test_tools_info_handle
+/tests/smdev_test_tools_output
+/tests/smdev_test_tools_signal
 /tests/smdev_test_track_value
 /tests/smdev_test_usb
 /tests/test_inputs_*.at

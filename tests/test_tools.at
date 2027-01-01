@@ -1,0 +1,145 @@
+m4_include([package.m4])
+m4_include([test_macros.at])
+
+AT_TEST_HELPER_FN(
+  [run_smdevtools_binary],
+  [path arguments],
+  [Resolves and runs a smdevtools binary],
+  [if test -x "$abs_top_builddir/smdevtools/$[]1"; then
+    BINARY="$abs_top_builddir/smdevtools/$[]1"
+  elif test -x "$abs_top_builddir/smdevtools/$[]1.exe"; then
+    # Prevent wine debug messages failing the test.
+    WINEDEBUG=-all
+
+    BINARY="$abs_top_builddir/smdevtools/$[]1.exe"
+  else
+    echo "Missing binary: $[]1"
+    exit 127
+  fi
+  shift
+
+  $BINARY "$[]@"
+  ])
+
+dnl Wrap m4_define to overwrite AT_TESTSUITE_NAME
+m4_define([_M4_DEFINE_HOOK], m4_defn([m4_define]))
+m4_define([m4_define],
+  [m4_if(
+    [$1],
+    [AT_TESTSUITE_NAME],
+    [_M4_DEFINE_HOOK([$1], [Running tools tests])],
+    [_M4_DEFINE_HOOK([$1], [$2])])])
+
+dnl Redefine AS_BOX to remove the "box"
+m4_undefine([AS_BOX])
+m4_define([AS_BOX], [echo "$1"])
+
+AT_INIT([tools])
+AT_COLOR_TESTS
+
+dnl Rewrite AT_SETUP to change the minimum line length
+m4_define([AT_SETUP],
+  m4_unquote(
+    [m4_bpatsubst(
+      m4_dquote(m4_defn([AT_SETUP])),
+      [47],
+      [72])
+    ])
+  )
+
+SETUP_HELPER_FUNCTIONS
+
+RUN_TEST_BINARIES(
+  [SKIP_TOOLS_TESTS],
+  [tools_byte_size_string tools_getopt tools_info_handle tools_output tools_signal])
+
+AT_SETUP([smdevinfo with option: -h])
+
+AT_SKIP_IF(
+  [test -n "${SKIP_TOOLS_TESTS}" || test -n "${SKIP_TOOLS_END_TO_END_TESTS}"])
+
+AT_CHECK(
+  [ath_fn_run_smdevtools_binary smdevinfo -h],
+  [0],
+  [ignore],
+  [ignore])
+
+AT_CLEANUP
+
+AT_SETUP([smdevinfo with option: -V])
+
+AT_SKIP_IF(
+  [test -n "${SKIP_TOOLS_TESTS}" || test -n "${SKIP_TOOLS_END_TO_END_TESTS}"])
+
+AT_CHECK(
+  [ath_fn_run_smdevtools_binary smdevinfo -V],
+  [0],
+  [ignore],
+  [ignore])
+
+AT_CLEANUP
+
+AT_SETUP([smdevinfo with invalid option: -Z])
+
+AT_SKIP_IF(
+  [test -n "${SKIP_TOOLS_TESTS}" || test -n "${SKIP_TOOLS_END_TO_END_TESTS}"])
+
+AT_CHECK(
+  [ath_fn_run_smdevtools_binary smdevinfo -Z],
+  [1],
+  [ignore],
+  [ignore])
+
+AT_CLEANUP
+
+AT_SETUP([smdevinfo without input])
+
+AT_SKIP_IF(
+  [test -n "${SKIP_TOOLS_TESTS}" || test -n "${SKIP_TOOLS_END_TO_END_TESTS}"])
+
+AT_CHECK(
+  [ath_fn_run_smdevtools_binary smdevinfo],
+  [1],
+  [ignore],
+  [ignore])
+
+AT_CLEANUP
+
+AT_SETUP([smdevinfo with non-existent input])
+
+AT_SKIP_IF(
+  [test -n "${SKIP_TOOLS_TESTS}" || test -n "${SKIP_TOOLS_END_TO_END_TESTS}"])
+
+AT_CHECK(
+  [ath_fn_run_smdevtools_binary smdevinfo smdevinfo_nonexistent_device],
+  [1],
+  [ignore],
+  [ignore])
+
+AT_CLEANUP
+
+AT_SETUP([smdevinfo with fixture file])
+
+AT_SKIP_IF(
+  [test -n "${SKIP_TOOLS_TESTS}" || test -n "${SKIP_TOOLS_END_TO_END_TESTS}"])
+
+AT_CHECK(
+  [dd if=/dev/zero of=smdevinfo_fixture.raw bs=512 count=2 2>/dev/null && ath_fn_run_smdevtools_binary smdevinfo smdevinfo_fixture.raw],
+  [0],
+  [ignore],
+  [ignore])
+
+AT_CLEANUP
+
+AT_SETUP([smdevinfo with option: -v and fixture file])
+
+AT_SKIP_IF(
+  [test -n "${SKIP_TOOLS_TESTS}" || test -n "${SKIP_TOOLS_END_TO_END_TESTS}"])
+
+AT_CHECK(
+  [dd if=/dev/zero of=smdevinfo_fixture.raw bs=512 count=2 2>/dev/null && ath_fn_run_smdevtools_binary smdevinfo -v smdevinfo_fixture.raw],
+  [0],
+  [ignore],
+  [ignore])
+
+AT_CLEANUP

@@ -34,7 +34,7 @@ const char *libsmdev_debug_print_device_type(
 	switch( device_type )
 	{
 		case 0x00:
-			return(  "Direct access" );
+			return( "Direct access" );
 
 		case 0x01:
 			return( "Sequential access" );
@@ -98,7 +98,7 @@ const char *libsmdev_debug_print_device_type(
 		case 0x1b:
 		case 0x1c:
 		case 0x1d:
-			 return( "Reserved" );
+			return( "Reserved" );
 
 		case 0x1e:
 			return( "Well known logical unit" );

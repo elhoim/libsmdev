@@ -2476,10 +2476,11 @@ int smdev_test_handle_get_filename_size(
 {
 	char narrow_source[ 256 ];
 
-	libcerror_error_t *error = NULL;
-	size_t filename_size     = 0;
-	int filename_size_is_set = 0;
-	int result               = 0;
+	libcerror_error_t *error      = NULL;
+	size_t expected_filename_size = 0;
+	size_t filename_size          = 0;
+	int filename_size_is_set      = 0;
+	int result                    = 0;
 
 	/* Test regular cases
 	 */
@@ -2516,10 +2517,13 @@ int smdev_test_handle_get_filename_size(
 
 	if( filename_size_is_set != 0 )
 	{
+		expected_filename_size = narrow_string_length(
+		                          narrow_source ) + 1;
+
 		SMDEV_TEST_ASSERT_EQUAL_SIZE(
 		 "filename_size",
 		 filename_size,
-		 narrow_string_length( narrow_source ) + 1 );
+		 expected_filename_size );
 	}
 
 	/* Test error cases
@@ -2583,6 +2587,7 @@ int smdev_test_handle_get_filename_size_wide(
 	wchar_t wide_source[ 256 ];
 
 	libcerror_error_t *error      = NULL;
+	size_t expected_filename_size = 0;
 	size_t filename_size_wide     = 0;
 	int filename_size_wide_is_set = 0;
 	int result                    = 0;
@@ -2622,10 +2627,13 @@ int smdev_test_handle_get_filename_size_wide(
 
 	if( filename_size_wide_is_set != 0 )
 	{
+		expected_filename_size = wide_string_length(
+		                          wide_source ) + 1;
+
 		SMDEV_TEST_ASSERT_EQUAL_SIZE(
 		 "filename_size_wide",
 		 filename_size_wide,
-		 wide_string_length( wide_source ) + 1 );
+		 expected_filename_size );
 	}
 
 	/* Test error cases
@@ -5269,6 +5277,144 @@ int smdev_test_handle_additional_cases(
 	 "error",
 	 error );
 
+	/* Test libsmdev_handle_open and libsmdev_handle_open_wide error paths
+	 */
+	result = libsmdev_handle_open(
+	          handle,
+	          "smdev_test_handle_nonexistent_file",
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+#if defined( HAVE_WIDE_CHARACTER_TYPE )
+	result = libsmdev_handle_open_wide(
+	          handle,
+	          L"smdev_test_handle_nonexistent_file",
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+#endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+	for( test_number = 0;
+	     test_number < 2;
+	     test_number++ )
+	{
+		smdev_test_malloc_attempts_before_fail = test_number;
+
+		result = libsmdev_handle_open(
+		          handle,
+		          source,
+		          LIBSMDEV_OPEN_READ,
+		          &error );
+
+		if( smdev_test_malloc_attempts_before_fail != -1 )
+		{
+			smdev_test_malloc_attempts_before_fail = -1;
+
+			if( result == 1 )
+			{
+				libsmdev_handle_close(
+				 handle,
+				 NULL );
+			}
+			break;
+		}
+		else
+		{
+			SMDEV_TEST_ASSERT_EQUAL_INT(
+			 "result",
+			 result,
+			 -1 );
+
+			SMDEV_TEST_ASSERT_IS_NOT_NULL(
+			 "error",
+			 error );
+
+			libcerror_error_free(
+			 &error );
+		}
+	}
+#if defined( HAVE_WIDE_CHARACTER_TYPE )
+	result = smdev_test_get_wide_source(
+	          source,
+	          wide_filename_buffer,
+	          256,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	for( test_number = 0;
+	     test_number < 2;
+	     test_number++ )
+	{
+		smdev_test_malloc_attempts_before_fail = test_number;
+
+		result = libsmdev_handle_open_wide(
+		          handle,
+		          wide_filename_buffer,
+		          LIBSMDEV_OPEN_READ,
+		          &error );
+
+		if( smdev_test_malloc_attempts_before_fail != -1 )
+		{
+			smdev_test_malloc_attempts_before_fail = -1;
+
+			if( result == 1 )
+			{
+				libsmdev_handle_close(
+				 handle,
+				 NULL );
+			}
+			break;
+		}
+		else
+		{
+			SMDEV_TEST_ASSERT_EQUAL_INT(
+			 "result",
+			 result,
+			 -1 );
+
+			SMDEV_TEST_ASSERT_IS_NOT_NULL(
+			 "error",
+			 error );
+
+			libcerror_error_free(
+			 &error );
+		}
+	}
+#endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
+
 	read_count = libsmdev_handle_read_buffer(
 	              handle,
 	              buffer,
@@ -6146,6 +6292,41 @@ int smdev_test_handle_additional_cases(
 	libcerror_error_free(
 	 &error );
 
+	/* Test reading at EOF returns -1 (offset exceeds media size)
+	 */
+	offset = libsmdev_handle_seek_offset(
+	          handle,
+	          0,
+	          SEEK_END,
+	          &error );
+
+	SMDEV_TEST_ASSERT_NOT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              16,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
 	/* Test signal_abort stops subsequent read/write
 	 */
 	offset = libsmdev_handle_seek_offset(
@@ -6249,6 +6430,7 @@ int smdev_test_handle_ioctl_and_read_errors(
 
 	libcerror_error_t *error  = NULL;
 	libsmdev_handle_t *handle = NULL;
+	void *memset_result       = NULL;
 	off64_t error_offset      = 0;
 	size64_t error_size       = 0;
 	ssize_t read_count        = 0;
@@ -6309,7 +6491,6 @@ int smdev_test_handle_ioctl_and_read_errors(
 			          &error );
 		}
 		else
-#endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
 		{
 			result = libsmdev_handle_open(
 			          handle,
@@ -6317,6 +6498,14 @@ int smdev_test_handle_ioctl_and_read_errors(
 			          LIBSMDEV_OPEN_READ,
 			          &error );
 		}
+#else
+		result = libsmdev_handle_open(
+		          handle,
+		          source,
+		          LIBSMDEV_OPEN_READ,
+		          &error );
+#endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
+
 		SMDEV_TEST_ASSERT_EQUAL_INT(
 		 "result",
 		 result,
@@ -6655,13 +6844,14 @@ int smdev_test_handle_ioctl_and_read_errors(
 
 	/* Fail 2 reads with EIO (exceeds 1 retry) -> zeroes 512 bytes, skips, reads next 512 bytes
 	 */
-	if( memory_set(
-	     buffer,
-	     0xff,
-	     sizeof( buffer ) ) == NULL )
-	{
-		goto on_error;
-	}
+	memset_result = memory_set(
+	                 buffer,
+	                 0xff,
+	                 sizeof( buffer ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
 
 	smdev_test_read_fail_errno = EIO;
 	smdev_test_read_fail_count = 2;
@@ -6752,6 +6942,42 @@ int smdev_test_handle_ioctl_and_read_errors(
 	result = libsmdev_handle_set_error_granularity(
 	          handle,
 	          0,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_read_fail_errno = EIO;
+	smdev_test_read_fail_count = 2;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	smdev_test_read_fail_count = 0;
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) 512 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test error_granularity larger than read_size (clamps skip size to read_size)
+	 */
+	result = libsmdev_handle_set_error_granularity(
+	          handle,
+	          1024,
 	          &error );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(

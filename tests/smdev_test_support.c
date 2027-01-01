@@ -322,6 +322,24 @@ int smdev_test_check_device(
 	libcerror_error_free(
 	 &error );
 
+#if !defined( WINAPI ) && !defined( __MINGW32__ )
+	result = libsmdev_check_device(
+	          "/dev/null/invalid",
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+#endif
+
 #if defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED ) && !defined( WINAPI )
 
 	/* Test libsmdev_check_device with memset failing
@@ -382,6 +400,10 @@ on_error:
 int smdev_test_check_device_wide(
      void )
 {
+#if !defined( WINAPI ) && ( SIZEOF_WCHAR_T == 4 )
+	wchar_t invalid_filename[ 2 ];
+#endif
+
 	FILE *fixture_stream     = NULL;
 	libcerror_error_t *error = NULL;
 	int result               = 0;
@@ -509,6 +531,45 @@ int smdev_test_check_device_wide(
 
 	libcerror_error_free(
 	 &error );
+
+#if !defined( WINAPI ) && !defined( __MINGW32__ )
+	result = libsmdev_check_device_wide(
+	          L"/dev/null/invalid",
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+#endif
+
+#if !defined( WINAPI ) && ( SIZEOF_WCHAR_T == 4 )
+	invalid_filename[ 0 ] = (wchar_t) 0xd800;
+	invalid_filename[ 1 ] = 0;
+
+	result = libsmdev_check_device_wide(
+	          invalid_filename,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+#endif
 
 #if defined( HAVE_SMDEV_TEST_MEMORY ) && !defined( WINAPI )
 

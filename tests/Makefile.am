@@ -1,3 +1,5 @@
+AUTOMAKE_OPTIONS = subdir-objects
+
 AM_CPPFLAGS = \
 	-I../include -I$(top_srcdir)/include \
 	-I../common -I$(top_srcdir)/common \
@@ -15,7 +17,8 @@ BUILT_SOURCES = package.m4
 
 check_AUTOTESTS = \
 	test_library \
-	test_manpages
+	test_manpages \
+	test_tools
 
 if HAVE_PYTHON_TESTS
 check_AUTOTESTS += test_python_module
@@ -27,6 +30,7 @@ check_SCRIPTS = \
 
 check_PROGRAMS = \
 	smdev_test_ata \
+	smdev_test_debug \
 	smdev_test_error \
 	smdev_test_handle \
 	smdev_test_notify \
@@ -35,6 +39,11 @@ check_PROGRAMS = \
 	smdev_test_sector_range \
 	smdev_test_string \
 	smdev_test_support \
+	smdev_test_tools_byte_size_string \
+	smdev_test_tools_getopt \
+	smdev_test_tools_info_handle \
+	smdev_test_tools_output \
+	smdev_test_tools_signal \
 	smdev_test_track_value \
 	smdev_test_usb
 
@@ -53,6 +62,15 @@ smdev_test_ata_LDADD = \
 	@LIBCNOTIFY_LIBADD@ \
 	../libsmdev/libsmdev.la \
 	@LIBCERROR_LIBADD@
+
+smdev_test_debug_SOURCES = \
+	smdev_test_debug.c \
+	smdev_test_libsmdev.h \
+	smdev_test_macros.h \
+	smdev_test_unused.h
+
+smdev_test_debug_LDADD = \
+	../libsmdev/libsmdev.la
 
 smdev_test_error_SOURCES = \
 	smdev_test_error.c \
@@ -87,6 +105,7 @@ smdev_test_handle_LDADD = \
 	@PTHREAD_LIBADD@
 
 smdev_test_notify_SOURCES = \
+	smdev_test_function_hooks.c smdev_test_function_hooks.h \
 	smdev_test_libcerror.h \
 	smdev_test_libsmdev.h \
 	smdev_test_macros.h \
@@ -163,6 +182,75 @@ smdev_test_support_SOURCES = \
 	smdev_test_unused.h
 
 smdev_test_support_LDADD = \
+	../libsmdev/libsmdev.la \
+	@LIBCERROR_LIBADD@
+
+smdev_test_tools_byte_size_string_SOURCES = \
+	../smdevtools/byte_size_string.c ../smdevtools/byte_size_string.h \
+	smdev_test_libcerror.h \
+	smdev_test_macros.h \
+	smdev_test_tools_byte_size_string.c \
+	smdev_test_unused.h
+
+smdev_test_tools_byte_size_string_LDADD = \
+	@LIBCLOCALE_LIBADD@ \
+	@LIBCNOTIFY_LIBADD@ \
+	../libsmdev/libsmdev.la \
+	@LIBCERROR_LIBADD@
+
+smdev_test_tools_getopt_SOURCES = \
+	../smdevtools/smdevtools_getopt.c ../smdevtools/smdevtools_getopt.h \
+	smdev_test_macros.h \
+	smdev_test_tools_getopt.c \
+	smdev_test_unused.h
+
+smdev_test_tools_getopt_LDADD = \
+	@LIBCNOTIFY_LIBADD@ \
+	../libsmdev/libsmdev.la \
+	@LIBCERROR_LIBADD@
+
+smdev_test_tools_info_handle_SOURCES = \
+	../smdevtools/byte_size_string.c ../smdevtools/byte_size_string.h \
+	../smdevtools/info_handle.c ../smdevtools/info_handle.h \
+	smdev_test_libcerror.h \
+	smdev_test_libsmdev.h \
+	smdev_test_macros.h \
+	smdev_test_memory.c smdev_test_memory.h \
+	smdev_test_tools_info_handle.c \
+	smdev_test_unused.h
+
+smdev_test_tools_info_handle_LDADD = \
+	@LIBCFILE_LIBADD@ \
+	@LIBUNA_LIBADD@ \
+	@LIBCNOTIFY_LIBADD@ \
+	@LIBCLOCALE_LIBADD@ \
+	@LIBCDATA_LIBADD@ \
+	../libsmdev/libsmdev.la \
+	@LIBCTHREADS_LIBADD@ \
+	@LIBCERROR_LIBADD@ \
+	@PTHREAD_LIBADD@
+
+smdev_test_tools_output_SOURCES = \
+	../smdevtools/smdevtools_output.c ../smdevtools/smdevtools_output.h \
+	smdev_test_libcerror.h \
+	smdev_test_macros.h \
+	smdev_test_tools_output.c \
+	smdev_test_unused.h
+
+smdev_test_tools_output_LDADD = \
+	../libsmdev/libsmdev.la \
+	@LIBCERROR_LIBADD@ \
+	@LIBINTL@
+
+smdev_test_tools_signal_SOURCES = \
+	../smdevtools/smdevtools_signal.c ../smdevtools/smdevtools_signal.h \
+	smdev_test_function_hooks.c smdev_test_function_hooks.h \
+	smdev_test_libcerror.h \
+	smdev_test_macros.h \
+	smdev_test_tools_signal.c \
+	smdev_test_unused.h
+
+smdev_test_tools_signal_LDADD = \
 	../libsmdev/libsmdev.la \
 	@LIBCERROR_LIBADD@
 
@@ -245,19 +333,28 @@ test_python_module: \
 	package.m4 \
 	test_python_module.at
 
+test_tools: \
+	package.m4 \
+	test_macros.at \
+	test_tools.at
+
 EXTRA_DIST = \
 	$(check_SCRIPTS) \
 	package.m4 \
 	test_library.at \
 	test_macros.at \
 	test_manpages.at \
-	test_python_module.at
+	test_python_module.at \
+	test_tools.at
 
 CLEANFILES = \
 	$(check_AUTOTESTS) \
 	*.exe \
 	*.tmp \
-	notify_stream.log
+	notify_stream.log \
+	smdev_test_tools_getopt.log \
+	smdev_test_tools_info_handle.log \
+	smdev_test_tools_output.log
 
 DISTCLEANFILES = \
 	*.log \

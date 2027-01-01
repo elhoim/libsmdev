@@ -129,10 +129,10 @@ void smdevtools_output_version_fprint(
 	{
 		return;
 	}
-        fprintf(
+	fprintf(
 	 stream,
 	 "%s %s\n\n",
-         program,
+	 program,
 	 LIBSMDEV_VERSION_STRING );
 }
 
@@ -150,10 +150,10 @@ void smdevtools_output_version_detailed_fprint(
 	{
 		return;
 	}
-        fprintf(
+	fprintf(
 	 stream,
 	 "%s %s (libsmdev %s",
-         program,
+	 program,
 	 LIBSMDEV_VERSION_STRING,
 	 LIBSMDEV_VERSION_STRING );
 
@@ -162,7 +162,7 @@ void smdevtools_output_version_detailed_fprint(
 	 ", libuna %s",
 	 LIBUNA_VERSION_STRING );
 
-        fprintf(
+	fprintf(
 	 stream,
 	 ")\n\n" );
 }
