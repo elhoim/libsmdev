@@ -31,8 +31,28 @@
 #include <io.h>
 #endif
 
+#if defined( HAVE_STDARG_H ) || defined( WINAPI )
+#include <stdarg.h>
+#endif
+
 #if defined( HAVE_STDLIB_H ) || defined( WINAPI )
 #include <stdlib.h>
+#endif
+
+#if defined( HAVE_GNU_DL_DLSYM ) && defined( HAVE_STDARG_H ) && defined( __GNUC__ ) && !defined( __clang__ ) && !defined( __CYGWIN__ ) && !defined( LIBSMDEV_DLL_IMPORT ) && !defined( __SANITIZE_ADDRESS__ )
+#if !defined( __USE_GNU )
+#define __USE_GNU
+#define SMDEV_TEST_DEFINITION_GNU
+#endif
+
+#include <dlfcn.h>
+
+#if defined( SMDEV_TEST_DEFINITION_GNU )
+#undef __USE_GNU
+#undef SMDEV_TEST_DEFINITION_GNU
+#endif
+
+#define HAVE_SMDEV_TEST_FUNCTION_HOOK	1
 #endif
 
 #include "smdev_test_libcerror.h"
@@ -340,6 +360,103 @@ on_error:
 	return( 0 );
 }
 
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+static int smdev_test_setvbuf_attempts_before_fail = -1;
+
+/* Custom setvbuf for testing output initialization error cases
+ * Returns 0 if successful or -1 on error
+ */
+int setvbuf(
+     FILE *stream,
+     char *buffer,
+     int mode,
+     size_t size )
+{
+	static int (*smdev_test_real_setvbuf)(FILE *, char *, int, size_t) = NULL;
+
+	if( smdev_test_setvbuf_attempts_before_fail == 0 )
+	{
+		smdev_test_setvbuf_attempts_before_fail = -1;
+
+		return( -1 );
+	}
+	else if( smdev_test_setvbuf_attempts_before_fail > 0 )
+	{
+		smdev_test_setvbuf_attempts_before_fail--;
+	}
+	if( smdev_test_real_setvbuf == NULL )
+	{
+		smdev_test_real_setvbuf = dlsym(
+		                           RTLD_NEXT,
+		                           "setvbuf" );
+
+		if( smdev_test_real_setvbuf == NULL )
+		{
+			return( -1 );
+		}
+	}
+	return( smdev_test_real_setvbuf(
+	         stream,
+	         buffer,
+	         mode,
+	         size ) );
+}
+
+/* Tests the smdevtools_output_initialize function with setvbuf failing
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_tools_output_initialize_setvbuf_errors(
+     void )
+{
+	libcerror_error_t *error = NULL;
+	int result               = 0;
+	int test_number          = 0;
+
+	/* Test where setting the IO mode of stdout and of stderr fails
+	 */
+	for( test_number = 0;
+	     test_number < 2;
+	     test_number++ )
+	{
+		smdev_test_setvbuf_attempts_before_fail = test_number;
+
+		result = smdevtools_output_initialize(
+		          _IONBF,
+		          &error );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "smdev_test_setvbuf_attempts_before_fail",
+		 smdev_test_setvbuf_attempts_before_fail,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+	return( 1 );
+
+on_error:
+	smdev_test_setvbuf_attempts_before_fail = -1;
+
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	return( 0 );
+}
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
+
 /* The main program
  */
 #if defined( HAVE_WIDE_SYSTEM_CHARACTER )
@@ -366,6 +483,14 @@ int main(
 	SMDEV_TEST_RUN(
 	 "smdevtools_output_version_fprint",
 	 smdev_test_tools_output_version_fprint );
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+	SMDEV_TEST_RUN(
+	 "smdevtools_output_initialize setvbuf errors",
+	 smdev_test_tools_output_initialize_setvbuf_errors );
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
 
 	return( EXIT_SUCCESS );
 

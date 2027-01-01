@@ -579,6 +579,100 @@ on_error:
 	return( 0 );
 }
 
+/* Tests the smdevtools_getopt_usage_fprint function with a long fixed position argument
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_tools_getopt_usage_fprint_long_argument(
+     void )
+{
+	char buffer[ 1024 ];
+
+	smdevtools_option_t options[ 2 ] = {
+		{ 'h', NULL, "shows this help" },
+		{ 0, "a_very_long_name_of_a_fixed_position_argument_that_does_not_fit_on_the_same_line_as_the_usage", "the source" } };
+
+	FILE *file_stream   = NULL;
+	char *search_result = NULL;
+	size_t read_count   = 0;
+	int result          = 0;
+
+	/* Test that a fixed position argument that does not fit is printed on a new line
+	 */
+	file_stream = file_stream_open(
+	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
+	               FILE_STREAM_OPEN_WRITE );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "file_stream",
+	 file_stream );
+
+	smdevtools_getopt_usage_fprint(
+	 file_stream,
+	 "smdevtest",
+	 NULL,
+	 options,
+	 2 );
+
+	result = file_stream_close(
+	          file_stream );
+
+	file_stream = NULL;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	file_stream = file_stream_open(
+	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
+	               FILE_STREAM_OPEN_READ );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "file_stream",
+	 file_stream );
+
+	read_count = file_stream_read(
+	              file_stream,
+	              buffer,
+	              sizeof( buffer ) - 1 );
+
+	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
+	 "read_count",
+	 (int) read_count,
+	 0 );
+
+	buffer[ read_count ] = 0;
+
+	search_result = narrow_string_search_string(
+	                 buffer,
+	                 "[ -h ]\n                 a_very_long_name",
+	                 read_count );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "search_result",
+	 search_result );
+
+	result = file_stream_close(
+	          file_stream );
+
+	file_stream = NULL;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	return( 1 );
+
+on_error:
+	if( file_stream != NULL )
+	{
+		file_stream_close(
+		 file_stream );
+	}
+	return( 0 );
+}
+
 /* The main program
  */
 #if defined( HAVE_WIDE_SYSTEM_CHARACTER )
@@ -605,6 +699,10 @@ int main(
 	SMDEV_TEST_RUN(
 	 "smdevtools_getopt_usage_fprint",
 	 smdev_test_tools_getopt_usage_fprint );
+
+	SMDEV_TEST_RUN(
+	 "smdevtools_getopt_usage_fprint with long argument",
+	 smdev_test_tools_getopt_usage_fprint_long_argument );
 
 	return( EXIT_SUCCESS );
 

@@ -24,8 +24,44 @@
 #include <narrow_string.h>
 #include <types.h>
 
+#if defined( HAVE_ERRNO_H ) || defined( WINAPI )
+#include <errno.h>
+#endif
+
 #if defined( HAVE_STDLIB_H ) || defined( WINAPI )
 #include <stdlib.h>
+#endif
+
+#if defined( HAVE_GNU_DL_DLSYM ) && defined( __GNUC__ ) && !defined( __clang__ ) && !defined( __CYGWIN__ ) && !defined( LIBSMDEV_DLL_IMPORT ) && !defined( __SANITIZE_ADDRESS__ )
+#if !defined( __USE_GNU )
+#define __USE_GNU
+#define SMDEV_TEST_DEFINITION_GNU
+#endif
+
+#include <dlfcn.h>
+
+#if defined( SMDEV_TEST_DEFINITION_GNU )
+#undef __USE_GNU
+#undef SMDEV_TEST_DEFINITION_GNU
+#endif
+
+#include <sys/stat.h>
+
+/* Before version 2.33 the GNU C library does not provide stat as a dynamic symbol
+ */
+#if !defined( __GLIBC__ ) || ( __GLIBC__ > 2 ) || ( ( __GLIBC__ == 2 ) && ( __GLIBC_MINOR__ >= 33 ) )
+#define HAVE_SMDEV_TEST_FUNCTION_HOOK	1
+#endif
+
+/* stat has another name if off_t or time_t is 64-bit on a 32-bit platform
+ */
+#if defined( __USE_TIME_BITS64 ) && ( __WORDSIZE == 32 )
+#define SMDEV_TEST_STAT_SYMBOL_NAME	"__stat64_time64"
+#elif defined( __USE_FILE_OFFSET64 )
+#define SMDEV_TEST_STAT_SYMBOL_NAME	"stat64"
+#else
+#define SMDEV_TEST_STAT_SYMBOL_NAME	"stat"
+#endif
 #endif
 
 #include "smdev_test_libcerror.h"
@@ -658,6 +694,101 @@ on_error:
 
 #endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
 
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+static int smdev_test_stat_errno = 0;
+
+/* Custom stat for testing check device error cases
+ * Returns 0 if successful or -1 on error
+ */
+int stat(
+     const char *path,
+     struct stat *statistics )
+{
+	static int (*smdev_test_real_stat)(const char *, struct stat *) = NULL;
+
+	if( smdev_test_stat_errno != 0 )
+	{
+		errno                 = smdev_test_stat_errno;
+		smdev_test_stat_errno = 0;
+
+		return( -1 );
+	}
+	if( smdev_test_real_stat == NULL )
+	{
+		smdev_test_real_stat = dlsym(
+		                        RTLD_NEXT,
+		                        SMDEV_TEST_STAT_SYMBOL_NAME );
+
+		if( smdev_test_real_stat == NULL )
+		{
+			return( -1 );
+		}
+	}
+	return( smdev_test_real_stat(
+	         path,
+	         statistics ) );
+}
+
+/* Tests the libsmdev_check_device function where access is denied
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_check_device_access_denied(
+     void )
+{
+	libcerror_error_t *error = NULL;
+	int result               = 0;
+
+	/* Test check device where stat fails with access denied
+	 */
+	smdev_test_stat_errno = EACCES;
+
+	result = libsmdev_check_device(
+	          "smdev_test_support_device",
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "smdev_test_stat_errno",
+	 smdev_test_stat_errno,
+	 0 );
+
+	SMDEV_TEST_ASSERT_NOT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	result = libcerror_error_matches(
+	          error,
+	          LIBCERROR_ERROR_DOMAIN_IO,
+	          LIBCERROR_IO_ERROR_ACCESS_DENIED );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	libcerror_error_free(
+	 &error );
+
+	return( 1 );
+
+on_error:
+	smdev_test_stat_errno = 0;
+
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	return( 0 );
+}
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
+
 /* The main program
  */
 #if defined( HAVE_WIDE_SYSTEM_CHARACTER )
@@ -708,6 +839,14 @@ int main(
 	 smdev_test_check_device_wide );
 
 #endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+	SMDEV_TEST_RUN(
+	 "libsmdev_check_device access denied",
+	 smdev_test_check_device_access_denied );
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
 
 	return( EXIT_SUCCESS );
 

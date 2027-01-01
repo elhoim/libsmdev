@@ -79,7 +79,20 @@ typedef size_t u64;
 #include <dlfcn.h>
 #undef __USE_GNU
 
+#include <fcntl.h>
+
 #define HAVE_SMDEV_TEST_FUNCTION_HOOK	1
+
+/* The functions with an off_t argument have another name if off_t is 64-bit on a 32-bit platform
+ */
+#if defined( __USE_FILE_OFFSET64 )
+#define SMDEV_TEST_LSEEK_SYMBOL_NAME		"lseek64"
+#define SMDEV_TEST_POSIX_FADVISE_SYMBOL_NAME	"posix_fadvise64"
+#else
+#define SMDEV_TEST_LSEEK_SYMBOL_NAME		"lseek"
+#define SMDEV_TEST_POSIX_FADVISE_SYMBOL_NAME	"posix_fadvise"
+#endif
+
 #endif
 
 #include "smdev_test_functions.h"
@@ -109,6 +122,7 @@ typedef size_t u64;
  */
 #define SMDEV_TEST_HANDLE_FIXTURE_FILENAME	"smdev_test_handle.tmp"
 #define SMDEV_TEST_HANDLE_FIXTURE_FILE_SIZE	4096
+#define SMDEV_TEST_HANDLE_REMOVED_FILENAME	"smdev_test_handle_removed.tmp"
 
 #if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
 
@@ -117,6 +131,29 @@ static ssize_t (*smdev_test_real_read)(int, void *, size_t)   = NULL;
 static int smdev_test_ioctl_mock_mode                         = 0;
 static int smdev_test_read_fail_count                         = 0;
 static int smdev_test_read_fail_errno                         = 0;
+static int smdev_test_read_return_zero                        = 0;
+
+static int (*smdev_test_real_close)(int)                      = NULL;
+static int smdev_test_close_fail_count                        = 0;
+
+static off_t (*smdev_test_real_lseek)(int, off_t, int)        = NULL;
+static int smdev_test_lseek_attempts_before_fail              = -1;
+static off_t smdev_test_lseek_offset_drift                    = 0;
+
+static int smdev_test_posix_fadvise_fail_count                = 0;
+
+/* Values used by the ioctl mock
+ */
+static uint32_t smdev_test_ioctl_block_size                   = 512;
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+
+/* Set to make the first memory function call after the next lseek fail
+ */
+static int smdev_test_lseek_arm_malloc                        = 0;
+static int smdev_test_lseek_arm_memset                        = 0;
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
 
 /* Custom ioctl for testing handle device probing
  * Mock modes:
@@ -124,6 +161,10 @@ static int smdev_test_read_fail_errno                         = 0;
  * 1: BLKSSZGET=512 + ATA SCSI/HDIO fixed drive with vendor/model/serial
  * 2: BLKSSZGET=512 + USB removable drive
  * 3: BLKSSZGET=512 + Optical disc drive (device_type == 0x05)
+ * 4: BLKSSZGET=512 + ATA drive on which SCSI inquiry and HDIO identity fail
+ * 5: BLKSSZGET=512 + SCSI drive with a serial number that exceeds 64 characters
+ * 6: BLKSSZGET=512 + Optical disc drive with an unsupported TOC entry format
+ * BLKSSZGET returns smdev_test_ioctl_block_size instead of 512
  * Returns 0 if successful or -1 on error
  */
 int ioctl(
@@ -163,7 +204,7 @@ int ioctl(
 		{
 			if( data != NULL )
 			{
-				*( (uint32_t *) data ) = 512;
+				*( (uint32_t *) data ) = smdev_test_ioctl_block_size;
 			}
 			return( 0 );
 		}
@@ -173,7 +214,8 @@ int ioctl(
 		{
 			if( data != NULL )
 			{
-				if( smdev_test_ioctl_mock_mode == 1 )
+				if( ( smdev_test_ioctl_mock_mode == 1 )
+				 || ( smdev_test_ioctl_mock_mode == 4 ) )
 				{
 					if( memory_copy(
 					     data,
@@ -215,7 +257,8 @@ int ioctl(
 			cdb          = sg_io_header->cmdp;
 			dxferp       = (uint8_t *) sg_io_header->dxferp;
 
-			if( cdb[ 0 ] == LIBSMDEV_SCSI_OPERATION_CODE_INQUIRY )
+			if( ( cdb[ 0 ] == LIBSMDEV_SCSI_OPERATION_CODE_INQUIRY )
+			 && ( smdev_test_ioctl_mock_mode != 4 ) )
 			{
 				sg_io_header->info = SG_INFO_OK;
 
@@ -230,7 +273,8 @@ int ioctl(
 				{
 					/* Standard inquiry
 					 */
-					dxferp[ 0 ] = ( smdev_test_ioctl_mock_mode == 3 ) ? 0x05 : 0x00;
+					dxferp[ 0 ] = ( ( smdev_test_ioctl_mock_mode == 3 )
+					             || ( smdev_test_ioctl_mock_mode == 6 ) ) ? 0x05 : 0x00;
 					dxferp[ 1 ] = ( smdev_test_ioctl_mock_mode == 2 ) ? 0x80 : 0x00;
 					dxferp[ 4 ] = 31;
 
@@ -261,6 +305,18 @@ int ioctl(
 					     8 ) == NULL )
 					{
 						return( -1 );
+					}
+					if( smdev_test_ioctl_mock_mode == 5 )
+					{
+						dxferp[ 3 ] = 200;
+
+						if( memory_set(
+						     &( dxferp[ 4 ] ),
+						     'S',
+						     200 ) == NULL )
+						{
+							return( -1 );
+						}
 					}
 				}
 				return( 0 );
@@ -304,6 +360,22 @@ int ioctl(
 #endif /* defined( HDIO_GET_IDENTITY ) */
 
 #if defined( HAVE_LINUX_CDROM_H )
+		if( smdev_test_ioctl_mock_mode == 6 )
+		{
+			if( (uint32_t) request == (uint32_t) CDROMREADTOCHDR )
+			{
+				( (struct cdrom_tochdr *) data )->cdth_trk0 = 1;
+				( (struct cdrom_tochdr *) data )->cdth_trk1 = 1;
+
+				return( 0 );
+			}
+			if( (uint32_t) request == (uint32_t) CDROMREADTOCENTRY )
+			{
+				( (struct cdrom_tocentry *) data )->cdte_format = 0x55;
+
+				return( 0 );
+			}
+		}
 		if( ( (uint32_t) request == (uint32_t) CDROMREADTOCHDR )
 		 || ( (uint32_t) request == (uint32_t) CDROMREADTOCENTRY ) )
 		{
@@ -348,6 +420,12 @@ ssize_t read(
 
 		return( -1 );
 	}
+	if( smdev_test_read_return_zero != 0 )
+	{
+		smdev_test_read_return_zero = 0;
+
+		return( 0 );
+	}
 	if( smdev_test_real_read == NULL )
 	{
 		smdev_test_real_read = dlsym(
@@ -367,6 +445,130 @@ ssize_t read(
 	              count );
 
 	return( read_count );
+}
+
+/* Custom close for testing handle close errors
+ * Returns 0 if successful or -1 on error
+ */
+int close(
+     int fd )
+{
+	if( smdev_test_close_fail_count > 0 )
+	{
+		smdev_test_close_fail_count--;
+
+		errno = EIO;
+
+		return( -1 );
+	}
+	if( smdev_test_real_close == NULL )
+	{
+		smdev_test_real_close = dlsym(
+		                         RTLD_NEXT,
+		                         "close" );
+
+		if( smdev_test_real_close == NULL )
+		{
+			return( -1 );
+		}
+	}
+	return( smdev_test_real_close(
+	         fd ) );
+}
+
+/* Custom lseek for testing handle seek errors
+ * Returns the offset if successful or -1 on error
+ */
+off_t lseek(
+       int fd,
+       off_t offset,
+       int whence )
+{
+	off_t result = 0;
+
+	if( smdev_test_lseek_attempts_before_fail == 0 )
+	{
+		smdev_test_lseek_attempts_before_fail = -1;
+
+		errno = EIO;
+
+		return( -1 );
+	}
+	else if( smdev_test_lseek_attempts_before_fail > 0 )
+	{
+		smdev_test_lseek_attempts_before_fail--;
+	}
+	if( smdev_test_real_lseek == NULL )
+	{
+		smdev_test_real_lseek = dlsym(
+		                         RTLD_NEXT,
+		                         SMDEV_TEST_LSEEK_SYMBOL_NAME );
+
+		if( smdev_test_real_lseek == NULL )
+		{
+			return( -1 );
+		}
+	}
+	result = smdev_test_real_lseek(
+	          fd,
+	          offset,
+	          whence );
+
+	if( smdev_test_lseek_offset_drift != 0 )
+	{
+		result += smdev_test_lseek_offset_drift;
+
+		smdev_test_lseek_offset_drift = 0;
+	}
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+	if( smdev_test_lseek_arm_malloc != 0 )
+	{
+		smdev_test_lseek_arm_malloc            = 0;
+		smdev_test_malloc_attempts_before_fail = 0;
+	}
+	if( smdev_test_lseek_arm_memset != 0 )
+	{
+		smdev_test_lseek_arm_memset            = 0;
+		smdev_test_memset_attempts_before_fail = 0;
+	}
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
+
+	return( result );
+}
+
+/* Custom posix_fadvise for testing handle open errors
+ * Returns 0 if successful or an error number on error
+ */
+int posix_fadvise(
+     int fd,
+     off_t offset,
+     off_t length,
+     int advice )
+{
+	static int (*smdev_test_real_posix_fadvise)(int, off_t, off_t, int) = NULL;
+
+	if( smdev_test_posix_fadvise_fail_count > 0 )
+	{
+		smdev_test_posix_fadvise_fail_count--;
+
+		return( EIO );
+	}
+	if( smdev_test_real_posix_fadvise == NULL )
+	{
+		smdev_test_real_posix_fadvise = dlsym(
+		                                 RTLD_NEXT,
+		                                 SMDEV_TEST_POSIX_FADVISE_SYMBOL_NAME );
+
+		if( smdev_test_real_posix_fadvise == NULL )
+		{
+			return( ENOSYS );
+		}
+	}
+	return( smdev_test_real_posix_fadvise(
+	         fd,
+	         offset,
+	         length,
+	         advice ) );
 }
 
 #endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
@@ -7086,6 +7288,2733 @@ on_error:
 
 #endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
 
+/* Tests the error cases of functions of a handle opened on a file
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_handle_fixture_errors(
+     const system_character_t *source )
+{
+	char narrow_source[ 256 ];
+	uint8_t buffer[ 16 ];
+
+	libcerror_error_t *error  = NULL;
+	libsmdev_handle_t *handle = NULL;
+	off64_t offset            = 0;
+	size_t error_granularity  = 0;
+	ssize_t write_count       = 0;
+	uint8_t error_flags       = 0;
+	int result                = 0;
+
+	memory_set(
+	 buffer,
+	 0,
+	 16 );
+
+	/* Initialize test
+	 */
+	result = smdev_test_get_narrow_source(
+	          source,
+	          narrow_source,
+	          256,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	/* Test open with a missing handle and a missing filename
+	 */
+	result = libsmdev_handle_open(
+	          NULL,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          NULL,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Test if a handle opened for reading cannot be written to
+	 */
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	write_count = libsmdev_handle_write_buffer(
+	              handle,
+	              buffer,
+	              16,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "write_count",
+	 write_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	write_count = libsmdev_handle_write_buffer_at_offset(
+	              handle,
+	              buffer,
+	              16,
+	              0,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "write_count",
+	 write_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_offset(
+	          handle,
+	          &offset,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) 0 );
+
+	/* Test error cases of the error retries, granularity and flags functions
+	 */
+	result = libsmdev_handle_get_number_of_error_retries(
+	          handle,
+	          NULL,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_error_granularity(
+	          handle,
+	          NULL,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_set_error_granularity(
+	          handle,
+	          1024,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_set_error_granularity(
+	          handle,
+	          (size_t) SSIZE_MAX + 1,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_error_granularity(
+	          handle,
+	          &error_granularity,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SIZE(
+	 "error_granularity",
+	 error_granularity,
+	 (size_t) 1024 );
+
+	result = libsmdev_handle_get_error_flags(
+	          handle,
+	          NULL,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_set_error_flags(
+	          handle,
+	          LIBSMDEV_ERROR_FLAG_ZERO_ON_ERROR,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_set_error_flags(
+	          handle,
+	          0x02,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_error_flags(
+	          handle,
+	          &error_flags,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_UINT8(
+	 "error_flags",
+	 error_flags,
+	 LIBSMDEV_ERROR_FLAG_ZERO_ON_ERROR );
+
+	/* Clean up
+	 */
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "handle",
+	 handle );
+
+	return( 1 );
+
+on_error:
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	if( handle != NULL )
+	{
+		libsmdev_handle_free(
+		 &handle,
+		 NULL );
+	}
+	return( 0 );
+}
+
+#if defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT )
+
+/* Tests the error cases that require changing the internals of the handle
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_handle_internal_errors(
+     const system_character_t *source )
+{
+	char narrow_source[ 256 ];
+
+#if defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED )
+	char filename[ 256 ];
+#endif
+
+	libcerror_error_t *error                    = NULL;
+	libsmdev_handle_t *handle                   = NULL;
+	libsmdev_internal_handle_t *internal_handle = NULL;
+	intptr_t *saved_value                       = NULL;
+	off64_t error_offset                        = 0;
+	size64_t error_size                         = 0;
+	uint64_t number_of_sectors                  = 0;
+	uint64_t start_sector                       = 0;
+	uint8_t track_type                          = 0;
+	int number_of_entries                       = 0;
+	int result                                  = 0;
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+	int test_number                             = 0;
+
+#if defined( OPTIMIZATION_DISABLED )
+	uint8_t bus_type                            = 0;
+	uint8_t media_type                          = 0;
+#endif
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
+
+	/* Initialize test
+	 */
+	result = smdev_test_get_narrow_source(
+	          source,
+	          narrow_source,
+	          256,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	/* Test determine media information without a handle
+	 */
+	result = libsmdev_internal_handle_determine_media_information(
+	          NULL,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	internal_handle = (libsmdev_internal_handle_t *) handle;
+
+	/* Test open with missing arrays and errors range list
+	 */
+	saved_value = (intptr_t *) internal_handle->tracks_array;
+
+	internal_handle->tracks_array = NULL;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	internal_handle->tracks_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "filename",
+	 internal_handle->filename );
+
+	saved_value = (intptr_t *) internal_handle->sessions_array;
+
+	internal_handle->sessions_array = NULL;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	internal_handle->sessions_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "filename",
+	 internal_handle->filename );
+
+	saved_value = (intptr_t *) internal_handle->lead_outs_array;
+
+	internal_handle->lead_outs_array = NULL;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	internal_handle->lead_outs_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "filename",
+	 internal_handle->filename );
+
+	saved_value = (intptr_t *) internal_handle->errors_range_list;
+
+	internal_handle->errors_range_list = NULL;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	internal_handle->errors_range_list = (libcdata_range_list_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "filename",
+	 internal_handle->filename );
+
+	/* Test close with missing arrays and errors range list
+	 */
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	saved_value = (intptr_t *) internal_handle->tracks_array;
+
+	internal_handle->tracks_array = NULL;
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	internal_handle->tracks_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	saved_value = (intptr_t *) internal_handle->sessions_array;
+
+	internal_handle->sessions_array = NULL;
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	internal_handle->sessions_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	saved_value = (intptr_t *) internal_handle->lead_outs_array;
+
+	internal_handle->lead_outs_array = NULL;
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	internal_handle->lead_outs_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	saved_value = (intptr_t *) internal_handle->errors_range_list;
+
+	internal_handle->errors_range_list = NULL;
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	internal_handle->errors_range_list = (libcdata_range_list_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "device_file",
+	 internal_handle->device_file );
+
+	/* Test the functions that retrieve the sessions, lead-outs, tracks and errors
+	 * with the corresponding array or range list missing
+	 */
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	saved_value = (intptr_t *) internal_handle->sessions_array;
+
+	internal_handle->sessions_array = NULL;
+
+	result = libsmdev_handle_get_number_of_sessions(
+	          handle,
+	          &number_of_entries,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_session(
+	          handle,
+	          0,
+	          &start_sector,
+	          &number_of_sectors,
+	          &error );
+
+	internal_handle->sessions_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	saved_value = (intptr_t *) internal_handle->tracks_array;
+
+	internal_handle->tracks_array = NULL;
+
+	result = libsmdev_handle_get_number_of_tracks(
+	          handle,
+	          &number_of_entries,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_track(
+	          handle,
+	          0,
+	          &start_sector,
+	          &number_of_sectors,
+	          &track_type,
+	          &error );
+
+	internal_handle->tracks_array = (libcdata_array_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	saved_value = (intptr_t *) internal_handle->errors_range_list;
+
+	internal_handle->errors_range_list = NULL;
+
+	result = libsmdev_handle_get_number_of_errors(
+	          handle,
+	          &number_of_entries,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_error(
+	          handle,
+	          0,
+	          &error_offset,
+	          &error_size,
+	          &error );
+
+	internal_handle->errors_range_list = (libcdata_range_list_t *) saved_value;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "number_of_entries",
+	 number_of_entries,
+	 0 );
+
+	/* Test the functions that retrieve a session and a track with a missing argument
+	 */
+	result = libsmdev_handle_append_session(
+	          internal_handle,
+	          0,
+	          8,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_append_track(
+	          internal_handle,
+	          0,
+	          8,
+	          LIBSMDEV_TRACK_TYPE_AUDIO,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_get_session(
+	          handle,
+	          0,
+	          NULL,
+	          &number_of_sectors,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_track(
+	          handle,
+	          0,
+	          NULL,
+	          &number_of_sectors,
+	          &track_type,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Test determine media information when already determined
+	 */
+	result = libsmdev_internal_handle_determine_media_information(
+	          internal_handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_internal_handle_determine_media_information(
+	          internal_handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+
+#if defined( OPTIMIZATION_DISABLED )
+
+	/* Test close with memset failing when clearing the vendor, model and serial number
+	 */
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	for( test_number = 0;
+	     test_number < 3;
+	     test_number++ )
+	{
+		result = libsmdev_handle_open(
+		          handle,
+		          narrow_source,
+		          LIBSMDEV_OPEN_READ,
+		          &error );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "error",
+		 error );
+
+		smdev_test_memset_attempts_before_fail = test_number;
+
+		result = libsmdev_handle_close(
+		          handle,
+		          &error );
+
+		if( smdev_test_memset_attempts_before_fail != -1 )
+		{
+			smdev_test_memset_attempts_before_fail = -1;
+
+			break;
+		}
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+	/* Test open and get filename with memcpy failing
+	 */
+	smdev_test_memcpy_attempts_before_fail = 0;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	if( smdev_test_memcpy_attempts_before_fail != -1 )
+	{
+		smdev_test_memcpy_attempts_before_fail = -1;
+
+		libsmdev_handle_close(
+		 handle,
+		 NULL );
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "filename",
+		 internal_handle->filename );
+	}
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_memcpy_attempts_before_fail = 0;
+
+	result = libsmdev_handle_get_filename(
+	          handle,
+	          filename,
+	          256,
+	          &error );
+
+	if( smdev_test_memcpy_attempts_before_fail != -1 )
+	{
+		smdev_test_memcpy_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	/* Test determine media information with memset failing
+	 */
+	internal_handle->media_information_set = 0;
+	smdev_test_memset_attempts_before_fail = 0;
+
+	result = libsmdev_handle_get_media_type(
+	          handle,
+	          &media_type,
+	          &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	/* Test determine media information with malloc failing
+	 */
+	internal_handle->media_information_set = 0;
+	smdev_test_malloc_attempts_before_fail = 0;
+
+	result = libsmdev_handle_get_media_type(
+	          handle,
+	          &media_type,
+	          &error );
+
+	if( smdev_test_malloc_attempts_before_fail != -1 )
+	{
+		smdev_test_malloc_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		SMDEV_TEST_ASSERT_EQUAL_UINT8(
+		 "media_type",
+		 media_type,
+		 0 );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	internal_handle->media_information_set = 0;
+	smdev_test_malloc_attempts_before_fail = 0;
+
+	result = libsmdev_handle_get_bus_type(
+	          handle,
+	          &bus_type,
+	          &error );
+
+	if( smdev_test_malloc_attempts_before_fail != -1 )
+	{
+		smdev_test_malloc_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		SMDEV_TEST_ASSERT_EQUAL_UINT8(
+		 "bus_type",
+		 bus_type,
+		 0 );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+#endif /* defined( OPTIMIZATION_DISABLED ) */
+
+	/* Test append of a session, lead-out and track with realloc failing
+	 * when the array needs to grow
+	 */
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "handle",
+	 handle );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	internal_handle = (libsmdev_internal_handle_t *) handle;
+
+	for( test_number = 0;
+	     test_number < 64;
+	     test_number++ )
+	{
+		smdev_test_realloc_attempts_before_fail = 0;
+
+		result = libsmdev_handle_append_session(
+		          internal_handle,
+		          0,
+		          8,
+		          &error );
+
+		if( smdev_test_realloc_attempts_before_fail != -1 )
+		{
+			smdev_test_realloc_attempts_before_fail = -1;
+		}
+		else
+		{
+			SMDEV_TEST_ASSERT_EQUAL_INT(
+			 "result",
+			 result,
+			 -1 );
+
+			SMDEV_TEST_ASSERT_IS_NOT_NULL(
+			 "error",
+			 error );
+
+			libcerror_error_free(
+			 &error );
+
+			break;
+		}
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "error",
+		 error );
+	}
+	for( test_number = 0;
+	     test_number < 64;
+	     test_number++ )
+	{
+		smdev_test_realloc_attempts_before_fail = 0;
+
+		result = libsmdev_handle_append_lead_out(
+		          internal_handle,
+		          0,
+		          8,
+		          &error );
+
+		if( smdev_test_realloc_attempts_before_fail != -1 )
+		{
+			smdev_test_realloc_attempts_before_fail = -1;
+		}
+		else
+		{
+			SMDEV_TEST_ASSERT_EQUAL_INT(
+			 "result",
+			 result,
+			 -1 );
+
+			SMDEV_TEST_ASSERT_IS_NOT_NULL(
+			 "error",
+			 error );
+
+			libcerror_error_free(
+			 &error );
+
+			break;
+		}
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "error",
+		 error );
+	}
+	for( test_number = 0;
+	     test_number < 64;
+	     test_number++ )
+	{
+		smdev_test_realloc_attempts_before_fail = 0;
+
+		result = libsmdev_handle_append_track(
+		          internal_handle,
+		          0,
+		          8,
+		          LIBSMDEV_TRACK_TYPE_AUDIO,
+		          &error );
+
+		if( smdev_test_realloc_attempts_before_fail != -1 )
+		{
+			smdev_test_realloc_attempts_before_fail = -1;
+		}
+		else
+		{
+			SMDEV_TEST_ASSERT_EQUAL_INT(
+			 "result",
+			 result,
+			 -1 );
+
+			SMDEV_TEST_ASSERT_IS_NOT_NULL(
+			 "error",
+			 error );
+
+			libcerror_error_free(
+			 &error );
+
+			break;
+		}
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "error",
+		 error );
+	}
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
+
+	/* Clean up
+	 */
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "handle",
+	 handle );
+
+	return( 1 );
+
+on_error:
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	if( handle != NULL )
+	{
+		libsmdev_handle_free(
+		 &handle,
+		 NULL );
+	}
+	return( 0 );
+}
+
+#endif /* defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT ) */
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+/* Tests the device information and open and close errors with mocked system calls
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_handle_device_errors(
+     const system_character_t *source )
+{
+	char narrow_source[ 256 ];
+	uint8_t utf8_value[ 64 ];
+
+	libcerror_error_t *error  = NULL;
+	libsmdev_handle_t *handle = NULL;
+	uint8_t bus_type          = 0;
+	uint8_t media_type        = 0;
+	int result                = 0;
+
+	/* Initialize test
+	 */
+	result = smdev_test_get_narrow_source(
+	          source,
+	          narrow_source,
+	          256,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	/* Test a drive on which the SCSI inquiry and HDIO identity fail
+	 */
+	smdev_test_ioctl_mock_mode = 4;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_get_bus_type(
+	          handle,
+	          &bus_type,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_UINT8(
+	 "bus_type",
+	 bus_type,
+	 LIBSMDEV_BUS_TYPE_ATA );
+
+	result = libsmdev_handle_get_utf8_information_value(
+	          handle,
+	          (uint8_t *) "vendor",
+	          6,
+	          utf8_value,
+	          64,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_get_utf8_information_value(
+	          handle,
+	          (uint8_t *) "model",
+	          5,
+	          utf8_value,
+	          64,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_get_utf8_information_value(
+	          handle,
+	          (uint8_t *) "serial_number",
+	          13,
+	          utf8_value,
+	          64,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test a serial number that does not fit in the handle
+	 */
+	smdev_test_ioctl_mock_mode = 5;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_get_utf8_information_value(
+	          handle,
+	          (uint8_t *) "vendor",
+	          6,
+	          utf8_value,
+	          64,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = narrow_string_compare(
+	          (char *) utf8_value,
+	          "TESTVND",
+	          8 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	result = libsmdev_handle_get_utf8_information_value(
+	          handle,
+	          (uint8_t *) "model",
+	          5,
+	          utf8_value,
+	          64,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = narrow_string_compare(
+	          (char *) utf8_value,
+	          "TESTMODEL",
+	          10 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	result = libsmdev_handle_get_utf8_information_value(
+	          handle,
+	          (uint8_t *) "serial_number",
+	          13,
+	          utf8_value,
+	          64,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test an optical disc drive with an invalid table of contents
+	 */
+	smdev_test_ioctl_mock_mode = 6;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_get_media_type(
+	          handle,
+	          &media_type,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_UINT8(
+	 "media_type",
+	 media_type,
+	 0 );
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test a block size that does not fit the media size
+	 */
+	smdev_test_ioctl_mock_mode = 1;
+
+	smdev_test_ioctl_block_size = 3000;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	smdev_test_ioctl_block_size = 512;
+
+	smdev_test_ioctl_mock_mode = 0;
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "handle",
+	 handle );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	/* Test open with posix_fadvise failing
+	 */
+	smdev_test_posix_fadvise_fail_count = 1;
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	if( smdev_test_posix_fadvise_fail_count != 0 )
+	{
+		/* libcfile was built without posix_fadvise
+		 */
+		smdev_test_posix_fadvise_fail_count = 0;
+
+		libsmdev_handle_close(
+		 handle,
+		 NULL );
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+	/* Test close and free with close failing
+	 */
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_close_fail_count = 1;
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Both the close and the free of the device file fail
+	 */
+	smdev_test_close_fail_count = 2;
+
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "smdev_test_close_fail_count",
+	 smdev_test_close_fail_count,
+	 0 );
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "handle",
+	 handle );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_close_fail_count = 1;
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "handle",
+	 handle );
+
+	return( 1 );
+
+on_error:
+	smdev_test_ioctl_mock_mode          = 0;
+	smdev_test_ioctl_block_size         = 512;
+	smdev_test_posix_fadvise_fail_count = 0;
+	smdev_test_close_fail_count         = 0;
+
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	if( handle != NULL )
+	{
+		libsmdev_handle_free(
+		 &handle,
+		 NULL );
+	}
+	return( 0 );
+}
+
+/* Tests the libsmdev_handle_read_buffer function with failing system calls
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_handle_read_buffer_errors(
+     const system_character_t *source )
+{
+	char narrow_source[ 256 ];
+	uint8_t buffer[ 512 ];
+
+	FILE *file_stream         = NULL;
+	libcerror_error_t *error  = NULL;
+	libsmdev_handle_t *handle = NULL;
+	off64_t offset            = 0;
+	ssize_t read_count        = 0;
+	int result                = 0;
+
+#if defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED )
+	int number_of_errors      = 0;
+#endif
+
+	/* Initialize test
+	 */
+	result = smdev_test_get_narrow_source(
+	          source,
+	          narrow_source,
+	          256,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          narrow_source,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_set_number_of_error_retries(
+	          handle,
+	          1,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_set_error_granularity(
+	          handle,
+	          512,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test read that returns no data
+	 */
+	smdev_test_read_return_zero = 1;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test seek of the current offset failing after a read error
+	 */
+	smdev_test_read_fail_errno = EIO;
+	smdev_test_read_fail_count = 1;
+
+	smdev_test_lseek_attempts_before_fail = 0;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "smdev_test_lseek_attempts_before_fail",
+	 smdev_test_lseek_attempts_before_fail,
+	 -1 );
+
+	/* Test seek past the unreadable data failing
+	 */
+	smdev_test_read_fail_errno            = EIO;
+	smdev_test_read_fail_count            = 2;
+	smdev_test_lseek_attempts_before_fail = 2;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "smdev_test_lseek_attempts_before_fail",
+	 smdev_test_lseek_attempts_before_fail,
+	 -1 );
+
+	/* Test a current offset that drifted forwards, the drifted size counts as read
+	 */
+	offset = libsmdev_handle_seek_offset(
+	          handle,
+	          0,
+	          SEEK_SET,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_read_fail_errno = EIO;
+	smdev_test_read_fail_count = 1;
+
+	smdev_test_lseek_offset_drift = 100;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) 512 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_UINT8(
+	 "buffer[ 101 ]",
+	 buffer[ 101 ],
+	 1 );
+
+	/* Test a current offset that drifted past the requested size
+	 */
+	offset = libsmdev_handle_seek_offset(
+	          handle,
+	          0,
+	          SEEK_SET,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_read_fail_errno = EIO;
+	smdev_test_read_fail_count = 1;
+
+	smdev_test_lseek_offset_drift = 1000;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	result = libcerror_error_matches(
+	          error,
+	          LIBCERROR_ERROR_DOMAIN_ARGUMENTS,
+	          LIBCERROR_ARGUMENT_ERROR_VALUE_OUT_OF_BOUNDS );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Test a current offset that drifted backwards
+	 */
+	offset = libsmdev_handle_seek_offset(
+	              handle,
+	              1024,
+	              SEEK_SET,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) 1024 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_read_fail_errno = EIO;
+	smdev_test_read_fail_count = 1;
+
+	smdev_test_lseek_offset_drift = -512;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+#if defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED )
+
+	/* Without retries the first read error is handled immediately
+	 */
+	result = libsmdev_handle_set_number_of_error_retries(
+	          handle,
+	          0,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test zero-ing the buffer failing
+	 */
+	result = libsmdev_handle_set_error_flags(
+	          handle,
+	          LIBSMDEV_ERROR_FLAG_ZERO_ON_ERROR,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	offset = libsmdev_handle_seek_offset(
+	          handle,
+	          0,
+	          SEEK_SET,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_read_fail_errno  = EIO;
+	smdev_test_read_fail_count  = 1;
+	smdev_test_lseek_arm_memset = 1;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+		 "read_count",
+		 read_count,
+		 (ssize_t) -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	/* Test zero-ing the remainder of the buffer failing
+	 */
+	result = libsmdev_handle_set_error_flags(
+	          handle,
+	          0,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	offset = libsmdev_handle_seek_offset(
+	          handle,
+	          0,
+	          SEEK_SET,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_read_fail_errno  = EIO;
+	smdev_test_read_fail_count  = 1;
+	smdev_test_lseek_arm_memset = 1;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+		 "read_count",
+		 read_count,
+		 (ssize_t) -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	/* Test adding the read error to the range list failing, the only recorded error is the one of
+	 * the failed seek past the unreadable data
+	 */
+	offset = libsmdev_handle_seek_offset(
+	          handle,
+	          0,
+	          SEEK_SET,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT64(
+	 "offset",
+	 offset,
+	 (int64_t) 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_read_fail_errno  = EIO;
+	smdev_test_read_fail_count  = 1;
+	smdev_test_lseek_arm_malloc = 1;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	if( smdev_test_malloc_attempts_before_fail != -1 )
+	{
+		smdev_test_malloc_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+		 "read_count",
+		 read_count,
+		 (ssize_t) -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	result = libsmdev_handle_get_number_of_errors(
+	          handle,
+	          &number_of_errors,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "number_of_errors",
+	 number_of_errors,
+	 1 );
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED ) */
+
+	/* Test read of a device file that no longer exists
+	 */
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	file_stream = file_stream_open(
+	               SMDEV_TEST_HANDLE_REMOVED_FILENAME,
+	               FILE_STREAM_BINARY_OPEN_WRITE );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "file_stream",
+	 file_stream );
+
+	result = (int) file_stream_write(
+	                file_stream,
+	                narrow_source,
+	                16 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 16 );
+
+	result = file_stream_close(
+	          file_stream );
+
+	file_stream = NULL;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	result = libsmdev_handle_open(
+	          handle,
+	          SMDEV_TEST_HANDLE_REMOVED_FILENAME,
+	          LIBSMDEV_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = remove(
+	          SMDEV_TEST_HANDLE_REMOVED_FILENAME );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	smdev_test_read_fail_errno = EIO;
+	smdev_test_read_fail_count = 1;
+
+	read_count = libsmdev_handle_read_buffer(
+	              handle,
+	              buffer,
+	              512,
+	              &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+	 "read_count",
+	 read_count,
+	 (ssize_t) -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Clean up
+	 */
+	result = libsmdev_handle_close(
+	          handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "handle",
+	 handle );
+
+	return( 1 );
+
+on_error:
+	smdev_test_read_fail_count            = 0;
+	smdev_test_read_return_zero           = 0;
+	smdev_test_lseek_attempts_before_fail = -1;
+	smdev_test_lseek_offset_drift         = 0;
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+	smdev_test_lseek_arm_malloc           = 0;
+	smdev_test_lseek_arm_memset           = 0;
+#endif
+	if( file_stream != NULL )
+	{
+		file_stream_close(
+		 file_stream );
+	}
+	remove(
+	 SMDEV_TEST_HANDLE_REMOVED_FILENAME );
+
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	if( handle != NULL )
+	{
+		libsmdev_handle_free(
+		 &handle,
+		 NULL );
+	}
+	return( 0 );
+}
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
+
 /* The main program
  */
 #if defined( HAVE_WIDE_SYSTEM_CHARACTER )
@@ -7436,7 +10365,31 @@ int main(
 	 smdev_test_handle_additional_cases,
 	 fixture_source );
 
+	SMDEV_TEST_RUN_WITH_ARGS(
+	 "libsmdev_handle_fixture_errors",
+	 smdev_test_handle_fixture_errors,
+	 fixture_source );
+
+#if defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT )
+
+	SMDEV_TEST_RUN_WITH_ARGS(
+	 "libsmdev_handle_internal_errors",
+	 smdev_test_handle_internal_errors,
+	 fixture_source );
+
+#endif /* defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT ) */
+
 #if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+	SMDEV_TEST_RUN_WITH_ARGS(
+	 "libsmdev_handle_device_errors",
+	 smdev_test_handle_device_errors,
+	 fixture_source );
+
+	SMDEV_TEST_RUN_WITH_ARGS(
+	 "libsmdev_handle_read_buffer_errors",
+	 smdev_test_handle_read_buffer_errors,
+	 fixture_source );
 
 	SMDEV_TEST_RUN_WITH_ARGS(
 	 "libsmdev_handle_ioctl_and_read_errors",
