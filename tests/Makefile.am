@@ -44,6 +44,7 @@ check_PROGRAMS = \
 	smdev_test_tools_info_handle \
 	smdev_test_tools_output \
 	smdev_test_tools_signal \
+	smdev_test_tools_smdevinfo \
 	smdev_test_track_value \
 	smdev_test_usb
 
@@ -255,6 +256,37 @@ smdev_test_tools_signal_LDADD = \
 	../libsmdev/libsmdev.la \
 	@LIBCERROR_LIBADD@
 
+smdev_test_tools_smdevinfo_SOURCES = \
+	../smdevtools/byte_size_string.c ../smdevtools/byte_size_string.h \
+	../smdevtools/info_handle.c ../smdevtools/info_handle.h \
+	../smdevtools/smdevtools_getopt.c ../smdevtools/smdevtools_getopt.h \
+	../smdevtools/smdevtools_output.c ../smdevtools/smdevtools_output.h \
+	../smdevtools/smdevtools_signal.c ../smdevtools/smdevtools_signal.h \
+	../smdevtools/smdevinfo.c \
+	smdev_test_function_hooks.c smdev_test_function_hooks.h \
+	smdev_test_libcerror.h \
+	smdev_test_macros.h \
+	smdev_test_memory.c smdev_test_memory.h \
+	smdev_test_tools_smdevinfo.c \
+	smdev_test_unused.h
+
+smdev_test_tools_smdevinfo_CPPFLAGS = \
+	$(AM_CPPFLAGS) \
+	-Dmain=smdevinfo_main \
+	-Dwmain=smdevinfo_main
+
+smdev_test_tools_smdevinfo_LDADD = \
+	@LIBCFILE_LIBADD@ \
+	@LIBUNA_LIBADD@ \
+	@LIBCNOTIFY_LIBADD@ \
+	@LIBCLOCALE_LIBADD@ \
+	@LIBCDATA_LIBADD@ \
+	../libsmdev/libsmdev.la \
+	@LIBCTHREADS_LIBADD@ \
+	@LIBCERROR_LIBADD@ \
+	@PTHREAD_LIBADD@ \
+	@LIBINTL@
+
 smdev_test_track_value_SOURCES = \
 	smdev_test_libcerror.h \
 	smdev_test_libsmdev.h \
@@ -355,7 +387,8 @@ CLEANFILES = \
 	notify_stream.log \
 	smdev_test_tools_getopt.log \
 	smdev_test_tools_info_handle.log \
-	smdev_test_tools_output.log
+	smdev_test_tools_output.log \
+	smdev_test_tools_smdevinfo.log
 
 DISTCLEANFILES = \
 	*.log \

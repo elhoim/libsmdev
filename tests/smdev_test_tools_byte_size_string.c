@@ -24,8 +24,32 @@
 #include <system_string.h>
 #include <types.h>
 
+#if defined( HAVE_STDARG_H ) || defined( WINAPI )
+#include <stdarg.h>
+#endif
+
 #if defined( HAVE_STDLIB_H ) || defined( WINAPI )
 #include <stdlib.h>
+#endif
+
+#if defined( HAVE_LOCALE_H ) || defined( WINAPI )
+#include <locale.h>
+#endif
+
+#if defined( HAVE_GNU_DL_DLSYM ) && defined( HAVE_STDARG_H ) && defined( __GNUC__ ) && !defined( __clang__ ) && !defined( __CYGWIN__ ) && !defined( LIBSMDEV_DLL_IMPORT ) && !defined( __SANITIZE_ADDRESS__ )
+#if !defined( __USE_GNU )
+#define __USE_GNU
+#define SMDEV_TEST_DEFINITION_GNU
+#endif
+
+#include <dlfcn.h>
+
+#if defined( SMDEV_TEST_DEFINITION_GNU )
+#undef __USE_GNU
+#undef SMDEV_TEST_DEFINITION_GNU
+#endif
+
+#define HAVE_SMDEV_TEST_FUNCTION_HOOK	1
 #endif
 
 #include "smdev_test_libcerror.h"
@@ -539,6 +563,186 @@ on_error:
 	return( 0 );
 }
 
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+static int smdev_test_localeconv_fail_count = 0;
+
+/* Custom localeconv for testing locale error cases
+ * Returns the locale conventions or NULL on error
+ */
+struct lconv *localeconv(
+               void )
+{
+	static struct lconv *(*smdev_test_real_localeconv)(void) = NULL;
+
+	if( smdev_test_localeconv_fail_count > 0 )
+	{
+		smdev_test_localeconv_fail_count--;
+
+		return( NULL );
+	}
+	if( smdev_test_real_localeconv == NULL )
+	{
+		smdev_test_real_localeconv = dlsym(
+		                              RTLD_NEXT,
+		                              "localeconv" );
+
+		if( smdev_test_real_localeconv == NULL )
+		{
+			return( NULL );
+		}
+	}
+	return( smdev_test_real_localeconv() );
+}
+
+static int smdev_test_snprintf_fail_count = 0;
+
+/* Custom snprintf for testing formatted string error cases
+ * Returns the number of characters that would be printed or -1 on error
+ */
+int snprintf(
+     char *string,
+     size_t size,
+     const char *format,
+     ... )
+{
+	va_list argument_list;
+
+	int result = 0;
+
+	if( smdev_test_snprintf_fail_count > 0 )
+	{
+		smdev_test_snprintf_fail_count--;
+
+		return( -1 );
+	}
+	va_start(
+	 argument_list,
+	 format );
+
+	result = vsnprintf(
+	          string,
+	          size,
+	          format,
+	          argument_list );
+
+	va_end(
+	 argument_list );
+
+	return( result );
+}
+
+/* Tests the byte_size_string functions with failing system functions
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_tools_byte_size_string_system_errors(
+     void )
+{
+	system_character_t string[ 16 ];
+
+	libcerror_error_t *error = NULL;
+	uint64_t size            = 0;
+	int result               = 0;
+
+	/* Test create where the decimal point cannot be retrieved, for a size with a remainder
+	 */
+	smdev_test_localeconv_fail_count = 1;
+
+	result = byte_size_string_create(
+	          string,
+	          16,
+	          5000000,
+	          BYTE_SIZE_STRING_UNIT_MEBIBYTE,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Test convert where the decimal point cannot be retrieved
+	 */
+	smdev_test_localeconv_fail_count = 1;
+
+	result = byte_size_string_convert(
+	          _SYSTEM_STRING( "1 MiB" ),
+	          5,
+	          &size,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_UINT64(
+	 "size",
+	 size,
+	 (uint64_t) 0 );
+
+#if !defined( HAVE_WIDE_SYSTEM_CHARACTER )
+
+	/* Test create where snprintf fails
+	 */
+	smdev_test_snprintf_fail_count = 1;
+
+	result = byte_size_string_create(
+	          string,
+	          16,
+	          1024000,
+	          BYTE_SIZE_STRING_UNIT_MEBIBYTE,
+	          &error );
+
+	if( smdev_test_snprintf_fail_count != 0 )
+	{
+		smdev_test_snprintf_fail_count = 0;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+#endif /* !defined( HAVE_WIDE_SYSTEM_CHARACTER ) */
+
+	return( 1 );
+
+on_error:
+	smdev_test_localeconv_fail_count = 0;
+	smdev_test_snprintf_fail_count   = 0;
+
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	return( 0 );
+}
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
+
 /* The main program
  */
 #if defined( HAVE_WIDE_SYSTEM_CHARACTER )
@@ -561,6 +765,14 @@ int main(
 	SMDEV_TEST_RUN(
 	 "byte_size_string_convert",
 	 smdev_test_tools_byte_size_string_convert );
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
+
+	SMDEV_TEST_RUN(
+	 "byte_size_string system errors",
+	 smdev_test_tools_byte_size_string_system_errors );
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
 
 	return( EXIT_SUCCESS );
 

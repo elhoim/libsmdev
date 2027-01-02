@@ -80,6 +80,16 @@
 static int (*smdev_test_real_ioctl)(int, unsigned long, ...) = NULL;
 static int smdev_test_ioctl_mock_mode                        = 0;
 
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+
+/* Number of mocked ioctl calls after which memset is made to fail, 0 for disabled,
+ * and the number of memset calls that succeed after that before one fails
+ */
+static int smdev_test_ioctl_arm_memset                       = 0;
+static int smdev_test_ioctl_memset_attempts                  = 0;
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
+
 /* Mock modes:
  * 0: disabled
  * 1: CDROMREADTOCHDR + CDROMREADTOCENTRY valid multi-session LBA+MSF (SG_IO fails)
@@ -90,6 +100,7 @@ static int smdev_test_ioctl_mock_mode                        = 0;
  * 6: CDROMREADTOCHDR + CDROMREADTOCENTRY unsupported format on leadout
  * 7: CDROMREADTOCHDR + CDROMREADTOCENTRY offset out of bounds on leadout
  * 8: CDROMREADTOCHDR + CDROMREADTOCENTRY fails on entry 2
+ * 9: like 1 but CDROMREADTOCENTRY fails on the lead out
  * 10: SG_IO valid raw TOC (2 tracks + 0xa0/0xa1/0xa2/0xb0 + track info mode1/mode2/audio)
  * 11: SG_IO large raw TOC (> 1024 bytes, triggers realloc)
  * 12: SG_IO raw TOC empty (returns 4 bytes -> result == 0, clears arrays)
@@ -103,6 +114,8 @@ static int smdev_test_ioctl_mock_mode                        = 0;
  * 20: SG_IO raw TOC with read_track_information failing in loop
  * 21: SG_IO raw TOC with trailing track mode1/mode2 and session mismatch
  * 22: SG_IO raw TOC with trailing track mode2 and valid session
+ * 23: like 11 but the second READ TOC fails
+ * 24: like 10 but the session number of 0xb0 and of the last track is 2
  */
 int ioctl(
      int fd,
@@ -133,12 +146,30 @@ int ioctl(
 	va_end(
 	 argument_list );
 
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+	if( smdev_test_ioctl_arm_memset > 0 )
+	{
+		smdev_test_ioctl_arm_memset--;
+
+		if( smdev_test_ioctl_arm_memset == 0 )
+		{
+			result = ioctl(
+			          fd,
+			          request,
+			          data );
+
+			smdev_test_memset_attempts_before_fail = smdev_test_ioctl_memset_attempts;
+
+			return( result );
+		}
+	}
+#endif
 	if( smdev_test_ioctl_mock_mode != 0 )
 	{
 		if( request == (unsigned long) CDROMREADTOCHDR )
 		{
 			if( ( smdev_test_ioctl_mock_mode >= 1 )
-			 && ( smdev_test_ioctl_mock_mode <= 8 ) )
+			 && ( smdev_test_ioctl_mock_mode <= 9 ) )
 			{
 				toc_header            = (struct cdrom_tochdr *) data;
 				toc_header->cdth_trk0 = 1;
@@ -152,7 +183,13 @@ int ioctl(
 		{
 			toc_entry = (struct cdrom_tocentry *) data;
 
-			if( smdev_test_ioctl_mock_mode == 1 )
+			if( ( smdev_test_ioctl_mock_mode == 9 )
+			 && ( toc_entry->cdte_track == CDROM_LEADOUT ) )
+			{
+				return( -1 );
+			}
+			if( ( smdev_test_ioctl_mock_mode == 1 )
+			 || ( smdev_test_ioctl_mock_mode == 9 ) )
 			{
 				if( toc_entry->cdte_track == 1 )
 				{
@@ -291,7 +328,13 @@ int ioctl(
 				{
 					return( -1 );
 				}
-				if( smdev_test_ioctl_mock_mode == 11 )
+				if( ( smdev_test_ioctl_mock_mode == 23 )
+				 && ( sg_io_header->dxfer_len > 1024 ) )
+				{
+					return( -1 );
+				}
+				if( ( smdev_test_ioctl_mock_mode == 11 )
+				 || ( smdev_test_ioctl_mock_mode == 23 ) )
 				{
 					/* Large TOC: header advertises 1038 bytes (4 + 94*11)
 					 */
@@ -384,7 +427,8 @@ int ioctl(
 				{
 					/* Entry 6: 0xb0
 					 */
-					dxferp[ 70 + 0 ] = ( smdev_test_ioctl_mock_mode == 16 ) ? 2 : 1;
+					dxferp[ 70 + 0 ] = ( ( smdev_test_ioctl_mock_mode == 16 )
+					                  || ( smdev_test_ioctl_mock_mode == 24 ) ) ? 2 : 1;
 					dxferp[ 70 + 3 ] = 0xb0;
 					dxferp[ 70 + 4 ] = ( smdev_test_ioctl_mock_mode == 15 ) ? 0 : 7;
 					dxferp[ 70 + 5 ] = 0;
@@ -438,6 +482,7 @@ int ioctl(
 					}
 					else
 					{
+						dxferp[ 2 ] = ( smdev_test_ioctl_mock_mode == 24 ) ? 2 : dxferp[ 2 ];
 						dxferp[ 3 ] = 3;
 					}
 					if( smdev_test_ioctl_mock_mode == 21 )
@@ -1673,6 +1718,819 @@ on_error:
 	return( 0 );
 }
 
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) && defined( HAVE_SCSI_SG_H )
+
+/* Tests a table of contents function where one of the arrays of the handle is missing
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_optical_disc_get_table_of_contents_missing_array(
+     int (*get_table_of_contents)(
+            libcfile_file_t *device_file,
+            libsmdev_internal_handle_t *internal_handle,
+            libcerror_error_t **error ),
+     int mock_mode,
+     libcfile_file_t *device_file,
+     libsmdev_handle_t *handle,
+     libcdata_array_t **array )
+{
+	libcdata_array_t *saved_array = NULL;
+	libcerror_error_t *error      = NULL;
+	int result                    = 0;
+
+	smdev_test_ioctl_mock_mode = mock_mode;
+
+	saved_array = *array;
+	*array      = NULL;
+
+	result = get_table_of_contents(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	*array = saved_array;
+
+	smdev_test_ioctl_mock_mode = 0;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	return( 1 );
+
+on_error:
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	return( 0 );
+}
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+
+/* Tests a table of contents function with every call of a memory function failing in turn
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_optical_disc_get_table_of_contents_failing_memory(
+     int (*get_table_of_contents)(
+            libcfile_file_t *device_file,
+            libsmdev_internal_handle_t *internal_handle,
+            libcerror_error_t **error ),
+     int mock_mode,
+     libcfile_file_t *device_file,
+     int *attempts_before_fail )
+{
+	libcerror_error_t *error  = NULL;
+	libsmdev_handle_t *handle = NULL;
+	int number_of_tracks      = 0;
+	int result                = 0;
+	int test_number           = 0;
+
+	smdev_test_ioctl_mock_mode = mock_mode;
+
+	for( test_number = 0;
+	     test_number < 64;
+	     test_number++ )
+	{
+		result = libsmdev_handle_initialize(
+		          &handle,
+		          &error );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "error",
+		 error );
+
+		*attempts_before_fail = test_number;
+
+		result = get_table_of_contents(
+		          device_file,
+		          (libsmdev_internal_handle_t *) handle,
+		          &error );
+
+		if( *attempts_before_fail != -1 )
+		{
+			*attempts_before_fail = -1;
+
+			break;
+		}
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+
+		result = libsmdev_handle_get_number_of_tracks(
+		          handle,
+		          &number_of_tracks,
+		          &error );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "error",
+		 error );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "number_of_tracks",
+		 number_of_tracks,
+		 0 );
+
+		result = libsmdev_handle_free(
+		          &handle,
+		          &error );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		SMDEV_TEST_ASSERT_IS_NULL(
+		 "error",
+		 error );
+	}
+	smdev_test_ioctl_mock_mode = 0;
+
+	/* The last call is made without a failing memory function
+	 */
+	SMDEV_TEST_ASSERT_NOT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	return( 1 );
+
+on_error:
+	*attempts_before_fail      = -1;
+	smdev_test_ioctl_mock_mode = 0;
+
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	if( handle != NULL )
+	{
+		libsmdev_handle_free(
+		 &handle,
+		 NULL );
+	}
+	return( 0 );
+}
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
+
+/* Tests the error cases of the table of contents functions with mocked ioctl
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_optical_disc_get_table_of_contents_errors(
+     void )
+{
+	libcerror_error_t *error     = NULL;
+	libcfile_file_t *device_file = NULL;
+	libsmdev_handle_t *handle    = NULL;
+	int number_of_tracks         = 0;
+	int result                   = 0;
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+	int number_of_failures       = 0;
+	int test_number              = 0;
+#endif
+
+	/* Initialize test
+	 */
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "handle",
+	 handle );
+
+	result = libcfile_file_initialize(
+	          &device_file,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libcfile_file_open(
+	          device_file,
+	          "/dev/null",
+	          LIBCFILE_OPEN_READ,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test IO control failing after the SCSI command returns no table of contents
+	 */
+	smdev_test_ioctl_mock_mode = 2;
+
+	result = libsmdev_optical_disc_get_table_of_contents(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	/* Test IO control where the lead out cannot be read, no tracks are kept
+	 */
+	smdev_test_ioctl_mock_mode = 9;
+
+	result = libsmdev_optical_disc_get_table_of_contents_ioctl(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_get_number_of_tracks(
+	          handle,
+	          &number_of_tracks,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "number_of_tracks",
+	 number_of_tracks,
+	 0 );
+
+	/* Test a second READ TOC with a larger buffer failing
+	 */
+	smdev_test_ioctl_mock_mode = 23;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* Test a session number that does not follow the previous session
+	 */
+	smdev_test_ioctl_mock_mode = 24;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+	result = libsmdev_handle_get_number_of_tracks(
+	          handle,
+	          &number_of_tracks,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "number_of_tracks",
+	 number_of_tracks,
+	 0 );
+
+	/* Test clearing the arrays failing when no table of contents was found
+	 */
+	result = smdev_test_optical_disc_get_table_of_contents_missing_array(
+	          &libsmdev_optical_disc_get_table_of_contents_ioctl,
+	          8,
+	          device_file,
+	          handle,
+	          &( ( (libsmdev_internal_handle_t *) handle )->tracks_array ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_missing_array(
+	          &libsmdev_optical_disc_get_table_of_contents_ioctl,
+	          8,
+	          device_file,
+	          handle,
+	          &( ( (libsmdev_internal_handle_t *) handle )->sessions_array ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_missing_array(
+	          &libsmdev_optical_disc_get_table_of_contents_scsi,
+	          12,
+	          device_file,
+	          handle,
+	          &( ( (libsmdev_internal_handle_t *) handle )->tracks_array ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_missing_array(
+	          &libsmdev_optical_disc_get_table_of_contents_scsi,
+	          12,
+	          device_file,
+	          handle,
+	          &( ( (libsmdev_internal_handle_t *) handle )->lead_outs_array ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_missing_array(
+	          &libsmdev_optical_disc_get_table_of_contents_scsi,
+	          12,
+	          device_file,
+	          handle,
+	          &( ( (libsmdev_internal_handle_t *) handle )->sessions_array ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+
+	/* Test appending the tracks, lead-outs and sessions with malloc and realloc failing
+	 */
+	result = smdev_test_optical_disc_get_table_of_contents_failing_memory(
+	          &libsmdev_optical_disc_get_table_of_contents_ioctl,
+	          1,
+	          device_file,
+	          &smdev_test_malloc_attempts_before_fail );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_failing_memory(
+	          &libsmdev_optical_disc_get_table_of_contents_ioctl,
+	          1,
+	          device_file,
+	          &smdev_test_realloc_attempts_before_fail );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_failing_memory(
+	          &libsmdev_optical_disc_get_table_of_contents_scsi,
+	          22,
+	          device_file,
+	          &smdev_test_malloc_attempts_before_fail );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_failing_memory(
+	          &libsmdev_optical_disc_get_table_of_contents_scsi,
+	          22,
+	          device_file,
+	          &smdev_test_realloc_attempts_before_fail );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_failing_memory(
+	          &libsmdev_optical_disc_get_table_of_contents_scsi,
+	          10,
+	          device_file,
+	          &smdev_test_malloc_attempts_before_fail );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	result = smdev_test_optical_disc_get_table_of_contents_failing_memory(
+	          &libsmdev_optical_disc_get_table_of_contents_scsi,
+	          10,
+	          device_file,
+	          &smdev_test_realloc_attempts_before_fail );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+#if defined( OPTIMIZATION_DISABLED )
+
+	/* Test clearing the TOC entry failing
+	 */
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_initialize(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	smdev_test_ioctl_mock_mode = 1;
+
+	smdev_test_memset_attempts_before_fail = 0;
+
+	result = libsmdev_optical_disc_get_table_of_contents_ioctl(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	/* Test clearing the TOC entry of the lead out failing, after the header and 3 entries
+	 * and the memset calls of the appended track and session
+	 */
+	smdev_test_ioctl_mock_mode = 1;
+
+	smdev_test_ioctl_memset_attempts = 2;
+	smdev_test_ioctl_arm_memset      = 4;
+
+	result = libsmdev_optical_disc_get_table_of_contents_ioctl(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	/* Test clearing the track information data failing, after the READ TOC command
+	 */
+	smdev_test_ioctl_mock_mode = 22;
+
+	smdev_test_ioctl_memset_attempts = 0;
+	smdev_test_ioctl_arm_memset      = 1;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+	/* Test clearing the track information data of the trailing track failing,
+	 * after the memset call of the last appended track
+	 */
+	smdev_test_ioctl_mock_mode = 22;
+
+	smdev_test_ioctl_memset_attempts = 1;
+	smdev_test_ioctl_arm_memset      = 3;
+
+	result = libsmdev_optical_disc_get_table_of_contents_scsi(
+	          device_file,
+	          (libsmdev_internal_handle_t *) handle,
+	          &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+#endif /* defined( OPTIMIZATION_DISABLED ) */
+
+	/* Test resizing the TOC data failing, libcerror also uses realloc therefore fail
+	 * every realloc call in turn, only the one of the TOC data is an error
+	 */
+	smdev_test_ioctl_mock_mode = 11;
+
+	for( test_number = 0;
+	     test_number < 64;
+	     test_number++ )
+	{
+		smdev_test_realloc_attempts_before_fail = test_number;
+
+		result = libsmdev_optical_disc_get_table_of_contents_scsi(
+		          device_file,
+		          (libsmdev_internal_handle_t *) handle,
+		          &error );
+
+		if( smdev_test_realloc_attempts_before_fail != -1 )
+		{
+			smdev_test_realloc_attempts_before_fail = -1;
+
+			break;
+		}
+		if( result == -1 )
+		{
+			SMDEV_TEST_ASSERT_IS_NOT_NULL(
+			 "error",
+			 error );
+
+			libcerror_error_free(
+			 &error );
+
+			number_of_failures++;
+		}
+		else
+		{
+			SMDEV_TEST_ASSERT_EQUAL_INT(
+			 "result",
+			 result,
+			 0 );
+
+			SMDEV_TEST_ASSERT_IS_NULL(
+			 "error",
+			 error );
+		}
+	}
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	/* The number of realloc calls is 0 if memory functions cannot be replaced
+	 */
+	if( test_number > 0 )
+	{
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "number_of_failures",
+		 number_of_failures,
+		 1 );
+	}
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) */
+
+	/* Clean up
+	 */
+	smdev_test_ioctl_mock_mode = 0;
+
+	result = libcfile_file_close(
+	          device_file,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libcfile_file_free(
+	          &device_file,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = libsmdev_handle_free(
+	          &handle,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	return( 1 );
+
+on_error:
+	smdev_test_ioctl_mock_mode = 0;
+
+#if defined( HAVE_SMDEV_TEST_MEMORY )
+	smdev_test_ioctl_arm_memset             = 0;
+	smdev_test_memset_attempts_before_fail  = -1;
+	smdev_test_realloc_attempts_before_fail = -1;
+#endif
+
+	if( error != NULL )
+	{
+		libcerror_error_free(
+		 &error );
+	}
+	if( device_file != NULL )
+	{
+		libcfile_file_free(
+		 &device_file,
+		 NULL );
+	}
+	if( handle != NULL )
+	{
+		libsmdev_handle_free(
+		 &handle,
+		 NULL );
+	}
+	return( 0 );
+}
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) && defined( HAVE_SCSI_SG_H ) */
+
 #endif /* defined( HAVE_LINUX_CDROM_H ) */
 
 #endif /* defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT ) */
@@ -1708,6 +2566,13 @@ int main(
 	 "libsmdev_optical_disc_get_table_of_contents_scsi",
 	 smdev_test_optical_disc_get_table_of_contents_scsi );
 
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) && defined( HAVE_SCSI_SG_H )
+
+	SMDEV_TEST_RUN(
+	 "libsmdev_optical_disc_get_table_of_contents errors",
+	 smdev_test_optical_disc_get_table_of_contents_errors );
+
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) && defined( HAVE_SCSI_SG_H ) */
 #endif /* defined( HAVE_LINUX_CDROM_H ) */
 
 #endif /* defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT ) */

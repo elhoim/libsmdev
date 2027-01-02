@@ -1,6 +1,6 @@
 # Tests tools functions and types.
 
-$ToolsTests = "byte_size_string getopt info_handle output signal"
+$ToolsTests = "byte_size_string getopt info_handle output signal smdevinfo"
 
 . .\test_functions.ps1
 

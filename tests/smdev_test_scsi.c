@@ -1582,6 +1582,49 @@ int smdev_test_scsi_read_disc_information(
 	libcerror_error_free(
 	 &error );
 
+#if defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED )
+
+	/* Test libsmdev_scsi_read_disc_information with memset failing
+	 */
+	smdev_test_memset_attempts_before_fail = 0;
+
+	read_count = libsmdev_scsi_read_disc_information(
+	              device_file,
+	              response,
+	              64,
+	              &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+		 "read_count",
+		 read_count,
+		 (ssize_t) -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		result = libcerror_error_matches(
+		          error,
+		          LIBCERROR_ERROR_DOMAIN_MEMORY,
+		          LIBCERROR_MEMORY_ERROR_SET_FAILED );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED ) */
+
 	/* Test on a closed file
 	 */
 	read_count = libsmdev_scsi_read_disc_information(
@@ -1867,6 +1910,50 @@ int smdev_test_scsi_read_track_information(
 
 	libcerror_error_free(
 	 &error );
+
+#if defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED )
+
+	/* Test libsmdev_scsi_read_track_information with memset failing
+	 */
+	smdev_test_memset_attempts_before_fail = 0;
+
+	read_count = libsmdev_scsi_read_track_information(
+	              device_file,
+	              0,
+	              response,
+	              64,
+	              &error );
+
+	if( smdev_test_memset_attempts_before_fail != -1 )
+	{
+		smdev_test_memset_attempts_before_fail = -1;
+	}
+	else
+	{
+		SMDEV_TEST_ASSERT_EQUAL_SSIZE(
+		 "read_count",
+		 read_count,
+		 (ssize_t) -1 );
+
+		SMDEV_TEST_ASSERT_IS_NOT_NULL(
+		 "error",
+		 error );
+
+		result = libcerror_error_matches(
+		          error,
+		          LIBCERROR_ERROR_DOMAIN_MEMORY,
+		          LIBCERROR_MEMORY_ERROR_SET_FAILED );
+
+		SMDEV_TEST_ASSERT_EQUAL_INT(
+		 "result",
+		 result,
+		 1 );
+
+		libcerror_error_free(
+		 &error );
+	}
+
+#endif /* defined( HAVE_SMDEV_TEST_MEMORY ) && defined( OPTIMIZATION_DISABLED ) */
 
 	/* Test on a closed file
 	 */
