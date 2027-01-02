@@ -1,7 +1,7 @@
 /*
  * Tools getopt functions test program
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -27,6 +27,12 @@
 #include <types.h>
 #include <wide_string.h>
 
+#include <stdio.h>
+
+#if defined( __clang_analyzer__ )
+#include <errno.h>
+#endif
+
 #if defined( HAVE_STDLIB_H ) || defined( WINAPI )
 #include <stdlib.h>
 #endif
@@ -36,146 +42,257 @@
 
 #include "../smdevtools/smdevtools_getopt.h"
 
-/* The test options used by the tests
+/* Test options containing an option with an argument, an option without an argument,
+ * an option without help text and positional arguments
  */
-static const smdevtools_option_t smdev_test_tools_getopt_options[] =
-{
-	{ 'c', "codepage", "The ASCII codepage" },
-	{ 'h', NULL, "Print the usage information" },
-	{ 0, "source", "The source device" },
-	{ 'v', NULL, NULL }
-};
+static const smdevtools_option_t smdev_test_tools_getopt_options1[] = {
+	{ 'a', "alpha", "The alpha option" },
+	{ 'b', NULL, "The beta option" },
+	{ 'c', "charlie", NULL },
+	{ 0, "source", "The source file" },
+	{ 0, NULL, "The unnamed positional argument" } };
 
-/* Long options list to trigger line wrapping in usage output
- */
-static const smdevtools_option_t smdev_test_tools_getopt_long_options[] =
-{
-	{ 'a', "first_option_argument", "First option help" },
-	{ 'b', "second_option_argument", "Second option help" },
-	{ 'c', "third_option_argument", "Third option help" },
-	{ 'd', "fourth_option_argument", "Fourth option help" },
-	{ 'h', NULL, "Print the usage information" },
+static const smdevtools_option_t smdev_test_tools_getopt_options2[] = {
+	{ 'a', "alpha_long_option_name", "The alpha option with a very long help description that wraps over multiple lines in usage output" },
+	{ 'd', "delta_long_option_name", "The delta option" },
+	{ 'e', "echo_long_option_name", "The echo option" },
+	{ 'f', "foxtrot_long_option_name", "The foxtrot option" },
+	{ 'g', "golf_long_option_name", "The golf option" },
+	{ 'h', NULL, "Shows this help" },
 	{ 'v', NULL, "Verbose output" },
 	{ 'V', NULL, "Print version" },
-	{ 0, "source_device_path_argument", "The source device path" }
-};
+	{ 0, "source", "The source file to process" },
+	{ 0, "target_positional_argument_name_exceeding_width", "The target file to process" } };
 
-/* Tests the smdevtools_getopt_get_options_string function
+#if !defined( HAVE_GETOPT )
+
+static system_character_t *smdev_test_tools_getopt_arguments1[] = {
+	(system_character_t *) _SYSTEM_STRING( "testprogram" ),
+	(system_character_t *) _SYSTEM_STRING( "-a" ),
+	(system_character_t *) _SYSTEM_STRING( "value1" ),
+	(system_character_t *) _SYSTEM_STRING( "-avalue2" ),
+	(system_character_t *) _SYSTEM_STRING( "-bh" ),
+	(system_character_t *) _SYSTEM_STRING( "-b" ),
+	(system_character_t *) _SYSTEM_STRING( "--" ),
+	(system_character_t *) _SYSTEM_STRING( "source" ) };
+
+static system_character_t *smdev_test_tools_getopt_arguments2[] = {
+	(system_character_t *) _SYSTEM_STRING( "testprogram" ),
+	(system_character_t *) _SYSTEM_STRING( "-z" ),
+	(system_character_t *) _SYSTEM_STRING( "-:" ),
+	(system_character_t *) _SYSTEM_STRING( "-?" ),
+	(system_character_t *) _SYSTEM_STRING( "" ) };
+
+static system_character_t *smdev_test_tools_getopt_arguments3[] = {
+	(system_character_t *) _SYSTEM_STRING( "testprogram" ),
+	(system_character_t *) _SYSTEM_STRING( "source" ) };
+
+static system_character_t *smdev_test_tools_getopt_arguments4[] = {
+	(system_character_t *) _SYSTEM_STRING( "testprogram" ),
+	(system_character_t *) _SYSTEM_STRING( "-a" ) };
+
+/* Tests the smdevtools_getopt function
  * Returns 1 if successful or 0 if not
  */
-int smdev_test_tools_getopt_get_options_string(
+int smdev_test_tools_getopt(
      void )
 {
-	system_character_t options_string[ 16 ];
-
-	size_t options_string_length = 0;
-	int compare_result           = 0;
-	int result                   = 0;
+	system_integer_t option = 0;
+	int result              = 0;
 
 	/* Test regular cases
 	 */
-	result = smdevtools_getopt_get_options_string(
-	          smdev_test_tools_getopt_options,
-	          4,
-	          options_string,
-	          16 );
+	optind = 1;
+	optarg = NULL;
+	optopt = 0;
+
+	option = smdevtools_getopt(
+	          8,
+	          smdev_test_tools_getopt_arguments1,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 (int) 'a' );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "optarg",
+	 optarg );
+
+	result = system_string_compare(
+	          optarg,
+	          _SYSTEM_STRING( "value1" ),
+	          7 );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,
-	 1 );
-
-	options_string_length = system_string_length(
-	                         options_string );
-
-	SMDEV_TEST_ASSERT_EQUAL_SIZE(
-	 "options_string_length",
-	 options_string_length,
-	 (size_t) 3 );
-
-	compare_result = system_string_compare(
-	                  options_string,
-	                  _SYSTEM_STRING( "c:h" ),
-	                  3 );
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "compare_result",
-	 compare_result,
 	 0 );
 
-	/* Test without options
-	 */
-	result = smdevtools_getopt_get_options_string(
-	          smdev_test_tools_getopt_options,
-	          0,
-	          options_string,
-	          16 );
+	option = smdevtools_getopt(
+	          8,
+	          smdev_test_tools_getopt_arguments1,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 (int) 'a' );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "optarg",
+	 optarg );
+
+	result = system_string_compare(
+	          optarg,
+	          _SYSTEM_STRING( "value2" ),
+	          7 );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,
-	 1 );
-
-	SMDEV_TEST_ASSERT_EQUAL_UINT8(
-	 "options_string[ 0 ]",
-	 (uint8_t) options_string[ 0 ],
 	 0 );
 
-	/* Test error cases
+	option = smdevtools_getopt(
+	          8,
+	          smdev_test_tools_getopt_arguments1,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 (int) 'b' );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "optarg",
+	 optarg );
+
+	option = smdevtools_getopt(
+	          8,
+	          smdev_test_tools_getopt_arguments1,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 (int) 'h' );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "optarg",
+	 optarg );
+
+	option = smdevtools_getopt(
+	          8,
+	          smdev_test_tools_getopt_arguments1,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 (int) 'b' );
+
+	option = smdevtools_getopt(
+	          8,
+	          smdev_test_tools_getopt_arguments1,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "optind",
+	 optind,
+	 7 );
+
+	/* Test unknown option, colon, question mark and empty argument
 	 */
-	result = smdevtools_getopt_get_options_string(
-	          NULL,
-	          4,
-	          options_string,
-	          16 );
+	optind = 1;
+	optarg = NULL;
+	optopt = 0;
+
+	option = smdevtools_getopt(
+	          5,
+	          smdev_test_tools_getopt_arguments2,
+	          _SYSTEM_STRING( "a:bh" ) );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
+	 "option",
+	 (int) option,
+	 (int) '?' );
+
+	option = smdevtools_getopt(
+	          5,
+	          smdev_test_tools_getopt_arguments2,
+	          _SYSTEM_STRING( ":a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 (int) '?' );
+
+	option = smdevtools_getopt(
+	          5,
+	          smdev_test_tools_getopt_arguments2,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
+	 (int) '?' );
+
+	option = smdevtools_getopt(
+	          5,
+	          smdev_test_tools_getopt_arguments2,
+	          _SYSTEM_STRING( "a:bh" ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "option",
+	 (int) option,
 	 -1 );
 
-	result = smdevtools_getopt_get_options_string(
-	          smdev_test_tools_getopt_options,
-	          4,
-	          NULL,
-	          16 );
+	/* Test non-option argument
+	 */
+	optind = 1;
+	optarg = NULL;
+	optopt = 0;
+
+	option = smdevtools_getopt(
+	          2,
+	          smdev_test_tools_getopt_arguments3,
+	          _SYSTEM_STRING( "a:bh" ) );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
+	 "option",
+	 (int) option,
 	 -1 );
 
-	result = smdevtools_getopt_get_options_string(
-	          smdev_test_tools_getopt_options,
-	          4,
-	          options_string,
-	          0 );
+	/* Test missing option argument and end of arguments
+	 */
+	optind = 1;
+	optarg = NULL;
+	optopt = 0;
+
+	option = smdevtools_getopt(
+	          2,
+	          smdev_test_tools_getopt_arguments4,
+	          _SYSTEM_STRING( "a:bh" ) );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 -1 );
+	 "option",
+	 (int) option,
+	 (int) ':' );
 
-	result = smdevtools_getopt_get_options_string(
-	          smdev_test_tools_getopt_options,
-	          4,
-	          options_string,
-	          1 );
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 -1 );
-
-	result = smdevtools_getopt_get_options_string(
-	          smdev_test_tools_getopt_options,
-	          4,
-	          options_string,
-	          3 );
+	option = smdevtools_getopt(
+	          2,
+	          smdev_test_tools_getopt_arguments4,
+	          _SYSTEM_STRING( "a:bh" ) );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
+	 "option",
+	 (int) option,
 	 -1 );
 
 	return( 1 );
@@ -183,6 +300,8 @@ int smdev_test_tools_getopt_get_options_string(
 on_error:
 	return( 0 );
 }
+
+#endif /* !defined( HAVE_GETOPT ) */
 
 /* Tests the smdevtools_getopt_wrapped_fprint function
  * Returns 1 if successful or 0 if not
@@ -192,124 +311,149 @@ int smdev_test_tools_getopt_wrapped_fprint(
 {
 	char buffer[ 256 ];
 
-	FILE *file_stream   = NULL;
+	FILE *stream        = NULL;
+	const char *text    = NULL;
+	void *memset_result = NULL;
 	size_t iterator     = 0;
 	size_t read_count   = 0;
-	int compare_result  = 0;
+	size_t text_length  = 0;
 	int number_of_lines = 0;
 	int result          = 0;
 
+	stream = tmpfile();
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "stream",
+	 stream );
+
 	/* Test error cases
-	 * The function should return without printing anything
 	 */
+	text        = "The quick brown fox";
+	text_length = narrow_string_length(
+	               text );
+
 	smdevtools_getopt_wrapped_fprint(
 	 NULL,
-	 20,
+	 80,
 	 0,
 	 "",
-	 "The quick brown fox",
-	 19 );
+	 text,
+	 text_length );
 
 	smdevtools_getopt_wrapped_fprint(
-	 stdout,
+	 stream,
 	 0,
 	 0,
 	 "",
-	 "The quick brown fox",
-	 19 );
+	 text,
+	 text_length );
 
 	smdevtools_getopt_wrapped_fprint(
-	 stdout,
-	 20,
+	 stream,
+	 -1,
+	 0,
+	 "",
+	 text,
+	 text_length );
+
+	smdevtools_getopt_wrapped_fprint(
+	 stream,
+	 80,
 	 -1,
 	 "",
-	 "The quick brown fox",
-	 19 );
+	 text,
+	 text_length );
 
 	smdevtools_getopt_wrapped_fprint(
-	 stdout,
-	 20,
-	 20,
+	 stream,
+	 80,
+	 80,
 	 "",
-	 "The quick brown fox",
-	 19 );
+	 text,
+	 text_length );
 
 	smdevtools_getopt_wrapped_fprint(
-	 stdout,
-	 20,
+	 stream,
+	 80,
 	 0,
 	 "",
 	 NULL,
 	 0 );
 
 	smdevtools_getopt_wrapped_fprint(
-	 stdout,
-	 20,
+	 stream,
+	 80,
 	 0,
 	 NULL,
-	 "The quick brown fox",
-	 19 );
+	 text,
+	 text_length );
 
-	/* Test wrapping a text without indentation
+	/* Test empty text
 	 */
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
-	               FILE_STREAM_OPEN_WRITE );
+	smdevtools_getopt_wrapped_fprint(
+	 stream,
+	 80,
+	 0,
+	 "",
+	 "",
+	 0 );
 
-	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	/* Test wrapping text without indentation
+	 */
+	text        = "The quick brown fox jumps over the lazy dog";
+	text_length = narrow_string_length(
+	               text );
 
 	smdevtools_getopt_wrapped_fprint(
-	 file_stream,
+	 stream,
 	 20,
 	 0,
 	 "",
-	 "The quick brown fox jumps over the lazy dog",
-	 43 );
+	 text,
+	 text_length );
 
-	result = file_stream_close(
-	          file_stream );
+	rewind(
+	 stream );
 
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 0 );
-
-	file_stream = NULL;
-
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
-	               FILE_STREAM_OPEN_READ );
+#if defined( __clang_analyzer__ )
+	(void) errno;
+	errno = 0;
+#endif
+	memset_result = memory_set(
+	                 buffer,
+	                 0,
+	                 sizeof( buffer ) );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "memset_result",
+	 memset_result );
 
 	read_count = file_stream_read(
-	              file_stream,
+	              stream,
 	              buffer,
-	              sizeof( buffer ) );
+	              sizeof( buffer ) - 1 );
 
 	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
 	 "read_count",
 	 (int) read_count,
 	 0 );
 
-	compare_result = narrow_string_compare(
-	                  buffer,
-	                  "The quick brown fox",
-	                  19 );
+	result = narrow_string_compare(
+	          buffer,
+	          "The quick brown fox",
+	          19 );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "compare_result",
-	 compare_result,
+	 "result",
+	 result,
 	 0 );
 
 	SMDEV_TEST_ASSERT_EQUAL_UINT8(
 	 "buffer[ 20 ]",
 	 (uint8_t) buffer[ 20 ],
 	 (uint8_t) '\n' );
+
+	number_of_lines = 0;
 
 	for( iterator = 0;
 	     iterator < read_count;
@@ -325,56 +469,48 @@ int smdev_test_tools_getopt_wrapped_fprint(
 	 number_of_lines,
 	 3 );
 
-	result = file_stream_close(
-	          file_stream );
+	result = fclose(
+	          stream );
+
+	stream = NULL;
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,
 	 0 );
 
-	file_stream = NULL;
-
-	/* Test wrapping a text with indentation
+	/* Test wrapping text with indentation and start line index
 	 */
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
-	               FILE_STREAM_OPEN_WRITE );
+	stream = tmpfile();
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "stream",
+	 stream );
 
 	smdevtools_getopt_wrapped_fprint(
-	 file_stream,
+	 stream,
 	 20,
 	 4,
 	 "\t",
-	 "The quick brown fox jumps over the lazy dog",
-	 43 );
+	 text,
+	 text_length );
 
-	result = file_stream_close(
-	          file_stream );
+	rewind(
+	 stream );
 
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 0 );
-
-	file_stream = NULL;
-
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
-	               FILE_STREAM_OPEN_READ );
+	memset_result = memory_set(
+	                 buffer,
+	                 0,
+	                 sizeof( buffer ) );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "memset_result",
+	 memset_result );
 
 	read_count = file_stream_read(
-	              file_stream,
+	              stream,
 	              buffer,
-	              sizeof( buffer ) );
+	              sizeof( buffer ) - 1 );
 
 	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
 	 "read_count",
@@ -401,23 +537,49 @@ int smdev_test_tools_getopt_wrapped_fprint(
 	 (uint8_t) buffer[ 22 ],
 	 (uint8_t) 'f' );
 
-	result = file_stream_close(
-	          file_stream );
+	/* Test single-line text, single word without spaces and text containing a newline
+	 */
+	text        = "ExactTwentyCharWord";
+	text_length = narrow_string_length(
+	               text );
+
+	smdevtools_getopt_wrapped_fprint(
+	 stream,
+	 20,
+	 0,
+	 "",
+	 text,
+	 text_length );
+
+	text        = "The text with\na newline.";
+	text_length = narrow_string_length(
+	               text );
+
+	smdevtools_getopt_wrapped_fprint(
+	 stream,
+	 80,
+	 0,
+	 "",
+	 text,
+	 text_length );
+
+	result = fclose(
+	          stream );
+
+	stream = NULL;
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,
 	 0 );
 
-	file_stream = NULL;
-
 	return( 1 );
 
 on_error:
-	if( file_stream != NULL )
+	if( stream != NULL )
 	{
-		file_stream_close(
-		 file_stream );
+		fclose(
+		 stream );
 	}
 	return( 0 );
 }
@@ -428,76 +590,93 @@ on_error:
 int smdev_test_tools_getopt_usage_fprint(
      void )
 {
-	char buffer[ 1024 ];
+	char buffer[ 2048 ];
 
-	FILE *file_stream   = NULL;
+	FILE *stream        = NULL;
 	char *search_result = NULL;
+	void *memset_result = NULL;
 	size_t read_count   = 0;
 	int result          = 0;
 
-	/* Test error cases
-	 * The function should return without printing anything
-	 */
-	smdevtools_getopt_usage_fprint(
-	 NULL,
-	 "smdevtest",
-	 "Test description",
-	 smdev_test_tools_getopt_options,
-	 4 );
-
-	smdevtools_getopt_usage_fprint(
-	 stdout,
-	 NULL,
-	 "Test description",
-	 smdev_test_tools_getopt_options,
-	 4 );
-
-	smdevtools_getopt_usage_fprint(
-	 stdout,
-	 "smdevtest",
-	 "Test description",
-	 NULL,
-	 4 );
-
-	/* Test printing the usage information
-	 */
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
-	               FILE_STREAM_OPEN_WRITE );
+	stream = tmpfile();
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "stream",
+	 stream );
+
+	/* Test error cases
+	 */
+	smdevtools_getopt_usage_fprint(
+	 NULL,
+	 "testprogram",
+	 "The description of the test program.",
+	 smdev_test_tools_getopt_options1,
+	 (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ) );
 
 	smdevtools_getopt_usage_fprint(
-	 file_stream,
-	 "smdevtest",
-	 "Test description",
-	 smdev_test_tools_getopt_options,
-	 4 );
+	 stream,
+	 NULL,
+	 "The description of the test program.",
+	 smdev_test_tools_getopt_options1,
+	 (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ) );
 
-	result = file_stream_close(
-	          file_stream );
-
-	file_stream = NULL;
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
+	smdevtools_getopt_usage_fprint(
+	 stream,
+	 "testprogram",
+	 "The description of the test program.",
+	 NULL,
 	 0 );
 
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
-	               FILE_STREAM_OPEN_READ );
+	/* Test regular cases
+	 */
+	smdevtools_getopt_usage_fprint(
+	 stream,
+	 "testprogram",
+	 NULL,
+	 smdev_test_tools_getopt_options1,
+	 (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ) );
+
+	smdevtools_getopt_usage_fprint(
+	 stream,
+	 "testprogram",
+	 "The description of the test program.",
+	 smdev_test_tools_getopt_options1,
+	 0 );
+
+	smdevtools_getopt_usage_fprint(
+	 stream,
+	 "testprogram",
+	 "The description of the test program.",
+	 smdev_test_tools_getopt_options1,
+	 (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ) );
+
+	smdevtools_getopt_usage_fprint(
+	 stream,
+	 "testprogram",
+	 "The description of the test program.",
+	 smdev_test_tools_getopt_options2,
+	 (int) ( sizeof( smdev_test_tools_getopt_options2 ) / sizeof( smdevtools_option_t ) ) );
+
+	rewind(
+	 stream );
+
+#if defined( __clang_analyzer__ )
+	(void) errno;
+	errno = 0;
+#endif
+	memset_result = memory_set(
+	                 buffer,
+	                 0,
+	                 sizeof( buffer ) );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "memset_result",
+	 memset_result );
 
 	read_count = file_stream_read(
-	              file_stream,
+	              stream,
 	              buffer,
-	              sizeof( buffer ) );
+	              sizeof( buffer ) - 1 );
 
 	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
 	 "read_count",
@@ -510,16 +689,16 @@ int smdev_test_tools_getopt_usage_fprint(
 	                 6 );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "usage",
+	 "search_result",
 	 search_result );
 
 	search_result = narrow_string_search_string(
 	                 buffer,
-	                 "codepage",
-	                 8 );
+	                 "alpha",
+	                 5 );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "codepage",
+	 "search_result",
 	 search_result );
 
 	search_result = narrow_string_search_string(
@@ -528,40 +707,13 @@ int smdev_test_tools_getopt_usage_fprint(
 	                 6 );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "source",
+	 "search_result",
 	 search_result );
 
-	result = file_stream_close(
-	          file_stream );
+	result = fclose(
+	          stream );
 
-	file_stream = NULL;
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 0 );
-
-	/* Test printing long usage information that wraps across lines
-	 */
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_getopt.log" ),
-	               FILE_STREAM_OPEN_WRITE );
-
-	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
-
-	smdevtools_getopt_usage_fprint(
-	 file_stream,
-	 "smdevtest",
-	 NULL,
-	 smdev_test_tools_getopt_long_options,
-	 8 );
-
-	result = file_stream_close(
-	          file_stream );
-
-	file_stream = NULL;
+	stream = NULL;
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
@@ -571,11 +723,143 @@ int smdev_test_tools_getopt_usage_fprint(
 	return( 1 );
 
 on_error:
-	if( file_stream != NULL )
+	if( stream != NULL )
 	{
-		file_stream_close(
-		 file_stream );
+		fclose(
+		 stream );
 	}
+	return( 0 );
+}
+
+/* Tests the smdevtools_getopt_get_options_string function
+ * Returns 1 if successful or 0 if not
+ */
+int smdev_test_tools_getopt_get_options_string(
+     void )
+{
+	system_character_t options_string[ 16 ];
+
+	size_t options_string_length = 0;
+	int result                   = 0;
+
+	/* Test error cases
+	 */
+	result = smdevtools_getopt_get_options_string(
+	          NULL,
+	          0,
+	          options_string,
+	          sizeof( options_string ) / sizeof( system_character_t ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	result = smdevtools_getopt_get_options_string(
+	          smdev_test_tools_getopt_options1,
+	          (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ),
+	          NULL,
+	          0 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	result = smdevtools_getopt_get_options_string(
+	          smdev_test_tools_getopt_options1,
+	          (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ),
+	          options_string,
+	          0 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	result = smdevtools_getopt_get_options_string(
+	          smdev_test_tools_getopt_options1,
+	          (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ),
+	          options_string,
+	          1 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	result = smdevtools_getopt_get_options_string(
+	          smdev_test_tools_getopt_options1,
+	          (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ),
+	          options_string,
+	          2 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	result = smdevtools_getopt_get_options_string(
+	          smdev_test_tools_getopt_options1,
+	          (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ),
+	          options_string,
+	          3 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	/* Test regular cases
+	 */
+	result = smdevtools_getopt_get_options_string(
+	          smdev_test_tools_getopt_options1,
+	          (int) ( sizeof( smdev_test_tools_getopt_options1 ) / sizeof( smdevtools_option_t ) ),
+	          options_string,
+	          sizeof( options_string ) / sizeof( system_character_t ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	options_string_length = system_string_length(
+	                         options_string );
+
+	SMDEV_TEST_ASSERT_EQUAL_SIZE(
+	 "options_string_length",
+	 options_string_length,
+	 (size_t) 3 );
+
+	result = system_string_compare(
+	          options_string,
+	          _SYSTEM_STRING( "a:b" ),
+	          4 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	result = smdevtools_getopt_get_options_string(
+	          smdev_test_tools_getopt_options1,
+	          0,
+	          options_string,
+	          sizeof( options_string ) / sizeof( system_character_t ) );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_EQUAL_UINT8(
+	 "options_string[ 0 ]",
+	 (uint8_t) options_string[ 0 ],
+	 0 );
+
+	return( 1 );
+
+on_error:
 	return( 0 );
 }
 
@@ -594,9 +878,13 @@ int main(
 	SMDEV_TEST_UNREFERENCED_PARAMETER( argc )
 	SMDEV_TEST_UNREFERENCED_PARAMETER( argv )
 
+#if !defined( HAVE_GETOPT )
+
 	SMDEV_TEST_RUN(
-	 "smdevtools_getopt_get_options_string",
-	 smdev_test_tools_getopt_get_options_string );
+	 "smdevtools_getopt",
+	 smdev_test_tools_getopt );
+
+#endif /* !defined( HAVE_GETOPT ) */
 
 	SMDEV_TEST_RUN(
 	 "smdevtools_getopt_wrapped_fprint",
@@ -606,8 +894,13 @@ int main(
 	 "smdevtools_getopt_usage_fprint",
 	 smdev_test_tools_getopt_usage_fprint );
 
+	SMDEV_TEST_RUN(
+	 "smdevtools_getopt_get_options_string",
+	 smdev_test_tools_getopt_get_options_string );
+
 	return( EXIT_SUCCESS );
 
 on_error:
 	return( EXIT_FAILURE );
 }
+

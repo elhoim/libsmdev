@@ -1,7 +1,7 @@
 /*
  * Function hooks for testing
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -47,7 +47,7 @@
 
 #include "smdev_test_function_hooks.h"
 
-#if defined( SMDEV_TEST_FUNCTION_HOOKS )
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS )
 
 #if defined( HAVE_GNU_DL_DLSYM ) && defined( __GNUC__ )
 
@@ -113,6 +113,8 @@ int smdev_test_fclose_attempts_before_fail   = -1;
 int fclose(
      FILE *stream )
 {
+	int result = 0;
+
 	if( smdev_test_real_fclose == NULL )
 	{
 		smdev_test_real_fclose = dlsym(
@@ -134,8 +136,55 @@ int fclose(
 	{
 		smdev_test_fclose_attempts_before_fail--;
 	}
-	return( smdev_test_real_fclose(
-	         stream ) );
+	result = smdev_test_real_fclose(
+	          stream );
+
+	return( result );
+}
+
+static int (*smdev_test_real_setvbuf)(FILE *, char *, int, size_t) = NULL;
+int smdev_test_setvbuf_attempts_before_fail                        = -1;
+
+/* Custom setvbuf for testing function error cases
+ * Note this function might fail if compiled with optimization
+ * Returns 0 on success or non-zero on error
+ */
+int setvbuf(
+     FILE *stream,
+     char *buffer,
+     int mode,
+     size_t size )
+{
+	int result = 0;
+
+	if( smdev_test_real_setvbuf == NULL )
+	{
+		smdev_test_real_setvbuf = dlsym(
+		                           RTLD_NEXT,
+		                           "setvbuf" );
+
+		if( smdev_test_real_setvbuf == NULL )
+		{
+			return( -1 );
+		}
+	}
+	if( smdev_test_setvbuf_attempts_before_fail == 0 )
+	{
+		smdev_test_setvbuf_attempts_before_fail = -1;
+
+		return( -1 );
+	}
+	else if( smdev_test_setvbuf_attempts_before_fail > 0 )
+	{
+		smdev_test_setvbuf_attempts_before_fail--;
+	}
+	result = smdev_test_real_setvbuf(
+	          stream,
+	          buffer,
+	          mode,
+	          size );
+
+	return( result );
 }
 
 #if defined( HAVE_SIGNAL_H )
@@ -145,7 +194,7 @@ int fclose(
 typedef void (*smdev_test_sighandler_t)(int);
 
 static smdev_test_sighandler_t (*smdev_test_real_signal)(int, smdev_test_sighandler_t) = NULL;
-int smdev_test_signal_attempts_before_fail                                             = -1;
+int smdev_test_signal_attempts_before_fail                                                                                = -1;
 
 /* Custom signal for testing function error cases
  * Note this function might fail if compiled with optimization
@@ -155,6 +204,8 @@ smdev_test_sighandler_t signal(
                          int signum,
                          smdev_test_sighandler_t handler )
 {
+	smdev_test_sighandler_t result = NULL;
+
 	if( smdev_test_real_signal == NULL )
 	{
 		smdev_test_real_signal = dlsym(
@@ -176,11 +227,13 @@ smdev_test_sighandler_t signal(
 	{
 		smdev_test_signal_attempts_before_fail--;
 	}
-	return( smdev_test_real_signal(
-	         signum,
-	         handler ) );
+	result = smdev_test_real_signal(
+	          signum,
+	          handler );
+
+	return( result );
 }
 
 #endif /* defined( HAVE_SIGNAL_H ) */
 #endif /* defined( HAVE_GNU_DL_DLSYM ) && defined( __GNUC__ ) */
-#endif /* defined( SMDEV_TEST_FUNCTION_HOOKS ) */
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS ) */

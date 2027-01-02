@@ -1,7 +1,7 @@
 /*
  * Library ata functions test program
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -268,6 +268,7 @@ int smdev_test_ata_get_device_configuration(
 	SMDEV_TEST_ASSERT_IS_NULL(
 	 "error",
 	 error );
+
 #endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
 
 	/* Test error cases

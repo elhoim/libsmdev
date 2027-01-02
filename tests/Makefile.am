@@ -232,6 +232,7 @@ smdev_test_tools_info_handle_LDADD = \
 
 smdev_test_tools_output_SOURCES = \
 	../smdevtools/smdevtools_output.c ../smdevtools/smdevtools_output.h \
+	smdev_test_function_hooks.c smdev_test_function_hooks.h \
 	smdev_test_libcerror.h \
 	smdev_test_macros.h \
 	smdev_test_tools_output.c \
