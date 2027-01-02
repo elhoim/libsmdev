@@ -1,7 +1,7 @@
 /*
  * Tools output functions test program
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -21,40 +21,25 @@
 
 #include <common.h>
 #include <file_stream.h>
+#include <memory.h>
 #include <narrow_string.h>
-#include <system_string.h>
 #include <types.h>
 
 #include <stdio.h>
 
-#if defined( HAVE_IO_H ) || defined( WINAPI )
-#include <io.h>
+#if defined( __clang_analyzer__ )
+#include <errno.h>
 #endif
 
-#if defined( HAVE_STDARG_H ) || defined( WINAPI )
-#include <stdarg.h>
+#if defined( HAVE_IO_H ) || defined( WINAPI )
+#include <io.h>
 #endif
 
 #if defined( HAVE_STDLIB_H ) || defined( WINAPI )
 #include <stdlib.h>
 #endif
 
-#if defined( HAVE_GNU_DL_DLSYM ) && defined( HAVE_STDARG_H ) && defined( __GNUC__ ) && !defined( __clang__ ) && !defined( __CYGWIN__ ) && !defined( LIBSMDEV_DLL_IMPORT ) && !defined( __SANITIZE_ADDRESS__ )
-#if !defined( __USE_GNU )
-#define __USE_GNU
-#define SMDEV_TEST_DEFINITION_GNU
-#endif
-
-#include <dlfcn.h>
-
-#if defined( SMDEV_TEST_DEFINITION_GNU )
-#undef __USE_GNU
-#undef SMDEV_TEST_DEFINITION_GNU
-#endif
-
-#define HAVE_SMDEV_TEST_FUNCTION_HOOK	1
-#endif
-
+#include "smdev_test_function_hooks.h"
 #include "smdev_test_libcerror.h"
 #include "smdev_test_macros.h"
 #include "smdev_test_unused.h"
@@ -70,6 +55,10 @@ int smdev_test_tools_output_initialize(
 	libcerror_error_t *error = NULL;
 	int result               = 0;
 
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS )
+	int test_number          = 0;
+#endif
+
 	/* Test regular cases
 	 */
 	result = smdevtools_output_initialize(
@@ -84,6 +73,35 @@ int smdev_test_tools_output_initialize(
 	SMDEV_TEST_ASSERT_IS_NULL(
 	 "error",
 	 error );
+
+#if !defined( WINAPI ) && !defined( __MINGW32__ )
+	result = smdevtools_output_initialize(
+	          _IOLBF,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+	result = smdevtools_output_initialize(
+	          _IOFBF,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
+#endif /* !defined( WINAPI ) && !defined( __MINGW32__ ) */
 
 	/* Test error cases
 	 */
@@ -102,6 +120,57 @@ int smdev_test_tools_output_initialize(
 
 	libcerror_error_free(
 	 &error );
+
+	result = smdevtools_output_initialize(
+	          42,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 -1 );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "error",
+	 error );
+
+	libcerror_error_free(
+	 &error );
+
+#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS )
+
+	/* Test smdevtools_output_initialize with setvbuf failing for stdout and stderr
+	 */
+	for( test_number = 0;
+	     test_number < 2;
+	     test_number++ )
+	{
+		smdev_test_setvbuf_attempts_before_fail = test_number;
+
+		result = smdevtools_output_initialize(
+		          _IONBF,
+		          &error );
+
+		if( smdev_test_setvbuf_attempts_before_fail != -1 )
+		{
+			smdev_test_setvbuf_attempts_before_fail = -1;
+		}
+		else
+		{
+			SMDEV_TEST_ASSERT_EQUAL_INT(
+			 "result",
+			 result,
+			 -1 );
+
+			SMDEV_TEST_ASSERT_IS_NOT_NULL(
+			 "error",
+			 error );
+
+			libcerror_error_free(
+			 &error );
+		}
+	}
+#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS ) */
 
 	return( 1 );
 
@@ -122,61 +191,57 @@ int smdev_test_tools_output_copyright_fprint(
 {
 	char buffer[ 512 ];
 
-	FILE *file_stream = NULL;
-	size_t read_count = 0;
-	int result        = 0;
+	FILE *stream        = NULL;
+	void *memset_result = NULL;
+	size_t read_count   = 0;
+	int result          = 0;
 
 	/* Test error cases
-	 * The function should return without printing anything
 	 */
 	smdevtools_output_copyright_fprint(
 	 NULL );
 
-	/* Test printing the copyright information
+	/* Test regular cases
 	 */
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_output.log" ),
-	               FILE_STREAM_OPEN_WRITE );
+	stream = tmpfile();
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "stream",
+	 stream );
 
 	smdevtools_output_copyright_fprint(
-	 file_stream );
+	 stream );
 
-	result = file_stream_close(
-	          file_stream );
+	rewind(
+	 stream );
 
-	file_stream = NULL;
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 0 );
-
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_output.log" ),
-	               FILE_STREAM_OPEN_READ );
+#if defined( __clang_analyzer__ )
+	(void) errno;
+	errno = 0;
+#endif
+	memset_result = memory_set(
+	                 buffer,
+	                 0,
+	                 sizeof( buffer ) );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "memset_result",
+	 memset_result );
 
 	read_count = file_stream_read(
-	              file_stream,
+	              stream,
 	              buffer,
-	              sizeof( buffer ) );
+	              sizeof( buffer ) - 1 );
 
 	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
 	 "read_count",
 	 (int) read_count,
 	 0 );
 
-	result = file_stream_close(
-	          file_stream );
+	result = fclose(
+	          stream );
 
-	file_stream = NULL;
+	stream = NULL;
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
@@ -186,15 +251,15 @@ int smdev_test_tools_output_copyright_fprint(
 	return( 1 );
 
 on_error:
-	if( file_stream != NULL )
+	if( stream != NULL )
 	{
-		file_stream_close(
-		 file_stream );
+		fclose(
+		 stream );
 	}
 	return( 0 );
 }
 
-/* Tests the smdevtools_output_version_fprint and smdevtools_output_version_detailed_fprint functions
+/* Tests the smdevtools_output_version_fprint function
  * Returns 1 if successful or 0 if not
  */
 int smdev_test_tools_output_version_fprint(
@@ -202,65 +267,57 @@ int smdev_test_tools_output_version_fprint(
 {
 	char buffer[ 512 ];
 
-	FILE *file_stream = NULL;
-	size_t read_count = 0;
-	int result        = 0;
+	FILE *stream        = NULL;
+	void *memset_result = NULL;
+	size_t read_count   = 0;
+	int result          = 0;
 
 	/* Test error cases
-	 * The functions should return without printing anything
 	 */
 	smdevtools_output_version_fprint(
 	 NULL,
-	 "smdevtest" );
-
-	smdevtools_output_version_fprint(
-	 stdout,
 	 NULL );
 
-	smdevtools_output_version_detailed_fprint(
+	smdevtools_output_version_fprint(
 	 NULL,
-	 "smdevtest" );
+	 "test" );
 
-	smdevtools_output_version_detailed_fprint(
-	 stdout,
-	 NULL );
-
-	/* Test printing the version information
+	/* Test regular cases
 	 */
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_output.log" ),
-	               FILE_STREAM_OPEN_WRITE );
+	stream = tmpfile();
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "stream",
+	 stream );
 
 	smdevtools_output_version_fprint(
-	 file_stream,
-	 "smdevtest" );
+	 stream,
+	 NULL );
 
-	result = file_stream_close(
-	          file_stream );
+	smdevtools_output_version_fprint(
+	 stream,
+	 "test" );
 
-	file_stream = NULL;
+	rewind(
+	 stream );
 
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 0 );
-
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_output.log" ),
-	               FILE_STREAM_OPEN_READ );
+#if defined( __clang_analyzer__ )
+	(void) errno;
+	errno = 0;
+#endif
+	memset_result = memory_set(
+	                 buffer,
+	                 0,
+	                 sizeof( buffer ) );
 
 	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
+	 "memset_result",
+	 memset_result );
 
 	read_count = file_stream_read(
-	              file_stream,
+	              stream,
 	              buffer,
-	              sizeof( buffer ) );
+	              sizeof( buffer ) - 1 );
 
 	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
 	 "read_count",
@@ -269,80 +326,18 @@ int smdev_test_tools_output_version_fprint(
 
 	result = narrow_string_compare(
 	          buffer,
-	          "smdevtest",
-	          9 );
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "compare",
-	 result,
-	 0 );
-
-	result = file_stream_close(
-	          file_stream );
-
-	file_stream = NULL;
+	          "test",
+	          4 );
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,
 	 0 );
 
-	/* Test printing the detailed version information
-	 */
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_output.log" ),
-	               FILE_STREAM_OPEN_WRITE );
+	result = fclose(
+	          stream );
 
-	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
-
-	smdevtools_output_version_detailed_fprint(
-	 file_stream,
-	 "smdevtest" );
-
-	result = file_stream_close(
-	          file_stream );
-
-	file_stream = NULL;
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "result",
-	 result,
-	 0 );
-
-	file_stream = file_stream_open(
-	               _SYSTEM_STRING( "smdev_test_tools_output.log" ),
-	               FILE_STREAM_OPEN_READ );
-
-	SMDEV_TEST_ASSERT_IS_NOT_NULL(
-	 "file_stream",
-	 file_stream );
-
-	read_count = file_stream_read(
-	              file_stream,
-	              buffer,
-	              sizeof( buffer ) );
-
-	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
-	 "read_count",
-	 (int) read_count,
-	 0 );
-
-	result = narrow_string_compare(
-	          buffer,
-	          "smdevtest",
-	          9 );
-
-	SMDEV_TEST_ASSERT_EQUAL_INT(
-	 "compare",
-	 result,
-	 0 );
-
-	result = file_stream_close(
-	          file_stream );
-
-	file_stream = NULL;
+	stream = NULL;
 
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
@@ -352,110 +347,109 @@ int smdev_test_tools_output_version_fprint(
 	return( 1 );
 
 on_error:
-	if( file_stream != NULL )
+	if( stream != NULL )
 	{
-		file_stream_close(
-		 file_stream );
+		fclose(
+		 stream );
 	}
 	return( 0 );
 }
 
-#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
-
-static int smdev_test_setvbuf_attempts_before_fail = -1;
-
-/* Custom setvbuf for testing output initialization error cases
- * Returns 0 if successful or -1 on error
- */
-int setvbuf(
-     FILE *stream,
-     char *buffer,
-     int mode,
-     size_t size )
-{
-	static int (*smdev_test_real_setvbuf)(FILE *, char *, int, size_t) = NULL;
-
-	if( smdev_test_setvbuf_attempts_before_fail == 0 )
-	{
-		smdev_test_setvbuf_attempts_before_fail = -1;
-
-		return( -1 );
-	}
-	else if( smdev_test_setvbuf_attempts_before_fail > 0 )
-	{
-		smdev_test_setvbuf_attempts_before_fail--;
-	}
-	if( smdev_test_real_setvbuf == NULL )
-	{
-		smdev_test_real_setvbuf = dlsym(
-		                           RTLD_NEXT,
-		                           "setvbuf" );
-
-		if( smdev_test_real_setvbuf == NULL )
-		{
-			return( -1 );
-		}
-	}
-	return( smdev_test_real_setvbuf(
-	         stream,
-	         buffer,
-	         mode,
-	         size ) );
-}
-
-/* Tests the smdevtools_output_initialize function with setvbuf failing
+/* Tests the smdevtools_output_version_detailed_fprint function
  * Returns 1 if successful or 0 if not
  */
-int smdev_test_tools_output_initialize_setvbuf_errors(
+int smdev_test_tools_output_version_detailed_fprint(
      void )
 {
-	libcerror_error_t *error = NULL;
-	int result               = 0;
-	int test_number          = 0;
+	char buffer[ 512 ];
 
-	/* Test where setting the IO mode of stdout and of stderr fails
+	FILE *stream        = NULL;
+	void *memset_result = NULL;
+	size_t read_count   = 0;
+	int result          = 0;
+
+	/* Test error cases
 	 */
-	for( test_number = 0;
-	     test_number < 2;
-	     test_number++ )
-	{
-		smdev_test_setvbuf_attempts_before_fail = test_number;
+	smdevtools_output_version_detailed_fprint(
+	 NULL,
+	 NULL );
 
-		result = smdevtools_output_initialize(
-		          _IONBF,
-		          &error );
+	smdevtools_output_version_detailed_fprint(
+	 NULL,
+	 "test" );
 
-		SMDEV_TEST_ASSERT_EQUAL_INT(
-		 "smdev_test_setvbuf_attempts_before_fail",
-		 smdev_test_setvbuf_attempts_before_fail,
-		 -1 );
+	/* Test regular cases
+	 */
+	stream = tmpfile();
 
-		SMDEV_TEST_ASSERT_EQUAL_INT(
-		 "result",
-		 result,
-		 -1 );
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "stream",
+	 stream );
 
-		SMDEV_TEST_ASSERT_IS_NOT_NULL(
-		 "error",
-		 error );
+	smdevtools_output_version_detailed_fprint(
+	 stream,
+	 NULL );
 
-		libcerror_error_free(
-		 &error );
-	}
+	smdevtools_output_version_detailed_fprint(
+	 stream,
+	 "test" );
+
+	rewind(
+	 stream );
+
+#if defined( __clang_analyzer__ )
+	(void) errno;
+	errno = 0;
+#endif
+	memset_result = memory_set(
+	                 buffer,
+	                 0,
+	                 sizeof( buffer ) );
+
+	SMDEV_TEST_ASSERT_IS_NOT_NULL(
+	 "memset_result",
+	 memset_result );
+
+	read_count = file_stream_read(
+	              stream,
+	              buffer,
+	              sizeof( buffer ) - 1 );
+
+	SMDEV_TEST_ASSERT_GREATER_THAN_INT(
+	 "read_count",
+	 (int) read_count,
+	 0 );
+
+	result = narrow_string_compare(
+	          buffer,
+	          "test",
+	          4 );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
+	result = fclose(
+	          stream );
+
+	stream = NULL;
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 0 );
+
 	return( 1 );
 
 on_error:
-	smdev_test_setvbuf_attempts_before_fail = -1;
-
-	if( error != NULL )
+	if( stream != NULL )
 	{
-		libcerror_error_free(
-		 &error );
+		fclose(
+		 stream );
 	}
 	return( 0 );
 }
-
-#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
 
 /* The main program
  */
@@ -484,13 +478,9 @@ int main(
 	 "smdevtools_output_version_fprint",
 	 smdev_test_tools_output_version_fprint );
 
-#if defined( HAVE_SMDEV_TEST_FUNCTION_HOOK )
-
 	SMDEV_TEST_RUN(
-	 "smdevtools_output_initialize setvbuf errors",
-	 smdev_test_tools_output_initialize_setvbuf_errors );
-
-#endif /* defined( HAVE_SMDEV_TEST_FUNCTION_HOOK ) */
+	 "smdevtools_output_version_detailed_fprint",
+	 smdev_test_tools_output_version_detailed_fprint );
 
 	return( EXIT_SUCCESS );
 

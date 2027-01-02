@@ -1,7 +1,7 @@
 /*
  * Tools signal functions test program
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -74,6 +74,13 @@ on_error:
 	return( 0 );
 }
 
+#if defined( _MSC_VER )
+
+	/* TODO add tests for smdevtools_signal_initialize_memory_debug
+	 */
+
+#endif /* defined( _MSC_VER ) */
+
 #endif /* defined( WINAPI ) */
 
 /* Tests the smdevtools_signal_attach function
@@ -118,8 +125,9 @@ int smdev_test_tools_signal_attach(
 	libcerror_error_free(
 	 &error );
 
-#if !defined( WINAPI ) && defined( SMDEV_TEST_FUNCTION_HOOKS )
-	/* Test error cases with the signal function failing
+#if !defined( WINAPI ) && defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS )
+
+	/* Test smdevtools_signal_attach with signal failing
 	 */
 	smdev_test_signal_attempts_before_fail = 0;
 
@@ -145,7 +153,7 @@ int smdev_test_tools_signal_attach(
 		libcerror_error_free(
 		 &error );
 	}
-#endif /* !defined( WINAPI ) && defined( SMDEV_TEST_FUNCTION_HOOKS ) */
+#endif /* !defined( WINAPI ) && defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS ) */
 
 	return( 1 );
 
@@ -169,6 +177,19 @@ int smdev_test_tools_signal_detach(
 
 	/* Test regular cases
 	 */
+	result = smdevtools_signal_attach(
+	          smdev_test_tools_signal_handler_function,
+	          &error );
+
+	SMDEV_TEST_ASSERT_EQUAL_INT(
+	 "result",
+	 result,
+	 1 );
+
+	SMDEV_TEST_ASSERT_IS_NULL(
+	 "error",
+	 error );
+
 	result = smdevtools_signal_detach(
 	          &error );
 
@@ -181,8 +202,9 @@ int smdev_test_tools_signal_detach(
 	 "error",
 	 error );
 
-#if !defined( WINAPI ) && defined( SMDEV_TEST_FUNCTION_HOOKS )
-	/* Test error cases with the signal function failing
+#if !defined( WINAPI ) && defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS )
+
+	/* Test smdevtools_signal_detach with signal failing
 	 */
 	smdev_test_signal_attempts_before_fail = 0;
 
@@ -220,7 +242,7 @@ int smdev_test_tools_signal_detach(
 	SMDEV_TEST_ASSERT_IS_NULL(
 	 "error",
 	 error );
-#endif /* !defined( WINAPI ) && defined( SMDEV_TEST_FUNCTION_HOOKS ) */
+#endif /* !defined( WINAPI ) && defined( HAVE_SMDEV_TEST_FUNCTION_HOOKS ) */
 
 	return( 1 );
 
@@ -253,6 +275,13 @@ int main(
 	SMDEV_TEST_RUN(
 	 "smdevtools_signal_handler",
 	 smdev_test_tools_signal_handler );
+
+#if defined( _MSC_VER )
+
+	/* TODO add tests for smdevtools_signal_initialize_memory_debug
+	 */
+
+#endif /* defined( _MSC_VER ) */
 
 #endif /* defined( WINAPI ) */
 

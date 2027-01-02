@@ -1,7 +1,7 @@
 /*
  * Memory allocation functions for testing
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -26,10 +26,18 @@
 #endif
 
 #if defined( HAVE_GNU_DL_DLSYM ) && defined( __GNUC__ )
+#if !defined( __USE_GNU )
 #define __USE_GNU
-#include <dlfcn.h>
-#undef __USE_GNU
+#define SMDEV_TEST_DEFINITION_GNU
 #endif
+
+#include <dlfcn.h>
+
+#if defined( SMDEV_TEST_DEFINITION_GNU )
+#undef __USE_GNU
+#undef SMDEV_TEST_DEFINITION_GNU
+#endif
+#endif /* defined( HAVE_GNU_DL_DLSYM ) && defined( __GNUC__ ) */
 
 #include "smdev_test_memory.h"
 

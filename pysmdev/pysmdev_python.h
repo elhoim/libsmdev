@@ -1,7 +1,7 @@
 /*
  * The python header wrapper
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -66,7 +66,8 @@
 #define PyVarObject_HEAD_INIT( type, size ) \
 	PyObject_HEAD_INIT( type ) \
 	size,
-#endif
+
+#endif /* !defined( PyVarObject_HEAD_INIT ) */
 
 #if PY_MAJOR_VERSION >= 3
 #define Py_TPFLAGS_HAVE_ITER		0
@@ -75,7 +76,8 @@
 #if !defined( Py_TYPE )
 #define Py_TYPE( object ) \
 	( ( (PyObject *) object )->ob_type )
-#endif
+
+#endif /* !defined( Py_TYPE ) */
 
 #endif /* !defined( _PYSMDEV_PYTHON_H ) */
 

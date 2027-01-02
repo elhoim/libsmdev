@@ -1,7 +1,7 @@
 /*
  * Library handle type test program
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -5402,19 +5402,24 @@ int smdev_test_handle_additional_cases(
 	size_t filename_size            = 0;
 	ssize_t read_count              = 0;
 	ssize_t write_count             = 0;
-	uint64_t start_sector           = 0;
-	uint64_t sector_count           = 0;
 	uint32_t bytes_per_sector       = 0;
 	uint8_t bus_type                = 0;
 	uint8_t media_type              = 0;
+	int result                      = 0;
+
+#if defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT )
+	uint64_t sector_count           = 0;
+	uint64_t start_sector           = 0;
 	uint8_t track_type              = 0;
 	int count                       = 0;
-	int result                      = 0;
+#endif
 
 #if defined( HAVE_SMDEV_TEST_MEMORY )
 	int number_of_malloc_fail_tests = 8;
 	int test_number                 = 0;
+#endif
 
+#if defined( HAVE_SMDEV_TEST_MEMORY )
 	/* Test libsmdev_handle_initialize with malloc failing at each sub-allocation
 	 */
 	for( test_number = 0;
@@ -5517,6 +5522,7 @@ int smdev_test_handle_additional_cases(
 
 	libcerror_error_free(
 	 &error );
+
 #endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
 
 #if defined( HAVE_SMDEV_TEST_MEMORY )
@@ -5868,6 +5874,7 @@ int smdev_test_handle_additional_cases(
 
 	libcerror_error_free(
 	 &error );
+
 #endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
 
 #if defined( __GNUC__ ) && !defined( LIBSMDEV_DLL_IMPORT )
@@ -5975,6 +5982,7 @@ int smdev_test_handle_additional_cases(
 	SMDEV_TEST_ASSERT_IS_NULL(
 	 "error",
 	 error );
+
 #endif /* defined( HAVE_WIDE_CHARACTER_TYPE ) */
 
 	result = libsmdev_set_codepage(
@@ -6289,7 +6297,6 @@ int smdev_test_handle_additional_cases(
 	          LIBSMDEV_OPEN_READ_WRITE,
 	          &error );
 #endif
-
 	SMDEV_TEST_ASSERT_EQUAL_INT(
 	 "result",
 	 result,

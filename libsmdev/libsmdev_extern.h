@@ -1,7 +1,7 @@
 /*
  * The internal extern definition
  *
- * Copyright (C) 2010-2026, Joachim Metz <joachim.metz@gmail.com>
+ * Copyright (C) 2010-2027, Joachim Metz <joachim.metz@gmail.com>
  *
  * Refer to AUTHORS for acknowledgements.
  *
@@ -26,14 +26,14 @@
 
 #if !defined( __CYGWIN__ ) && !defined( _WIN32 ) && defined( __has_attribute )
 #if __has_attribute( visibility )
-#define LIBSMDEV_INTERNAL	__attribute__((visibility("hidden"))) extern
+#define LIBSMDEV_INTERNAL			__attribute__((visibility("hidden"))) extern
 
 #else
-#define LIBSMDEV_INTERNAL	extern
+#define LIBSMDEV_INTERNAL			extern
 
 #endif /* __has_attribute( visibility ) */
 #else
-#define LIBSMDEV_INTERNAL	extern
+#define LIBSMDEV_INTERNAL			extern
 
 #endif /* !defined( __CYGWIN__ ) && !defined( _WIN32 ) && defined( __has_attribute ) */
 
@@ -44,10 +44,23 @@
 #include <libsmdev/extern.h>
 
 #else
-#define LIBSMDEV_EXTERN		/* extern */
-#define LIBSMDEV_EXTERN_VARIABLE	LIBSMDEV_INTERNAL
+#define LIBSMDEV_EXTERN			/* extern */
+#define LIBSMDEV_EXTERN_VARIABLE		LIBSMDEV_INTERNAL
 
 #endif /* !defined( HAVE_LOCAL_LIBSMDEV ) */
+
+#if defined( __clang__ ) && defined( __has_attribute )
+#if __has_attribute( ownership_holds )
+#define LIBSMDEV_HOLDS_OWNERSHIP( index )	__attribute__((ownership_holds(malloc, index)))
+
+#else
+#define LIBSMDEV_HOLDS_OWNERSHIP( index )
+
+#endif /* __has_attribute( ownership_holds ) */
+#else
+#define LIBSMDEV_HOLDS_OWNERSHIP( index )
+
+#endif /* defined( __clang__ ) && defined( __has_attribute ) */
 
 #endif /* !defined( _LIBSMDEV_INTERNAL_EXTERN_H ) */
 
